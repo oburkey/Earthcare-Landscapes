@@ -153,7 +153,7 @@ export default function BulkUpdateLotsButton({ stageId, siteId, isAdmin }: Props
       </div>
 
       {mode === 'site_plans' ? (
-        <BulkSitePlanUpload stageId={stageId} />
+        <BulkSitePlanUpload stageId={stageId} siteId={siteId} />
       ) : mode === 'contract_price' ? (
         <BulkContractPriceImport stageId={stageId} siteId={siteId} onDone={handleClose} />
       ) : (
