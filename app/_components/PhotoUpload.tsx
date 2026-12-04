@@ -5,10 +5,17 @@ import { useRouter } from 'next/navigation'
 import { compressImage } from '@/lib/compressImage'
 import { PHOTO_CATEGORIES, PHOTO_CATEGORY_LABELS } from '@/lib/lotStatus'
 import type { UploadAction } from '@/types/actions'
+import { enqueuePhotos } from '@/lib/photoQueue/queue'
+import type { PhotoTarget } from '@/lib/photoQueue/types'
 
 interface Props {
-  action: UploadAction
-  hiddenFields: Record<string, string>
+  // Old path (Files page): each file goes through this server action.
+  action?: UploadAction
+  hiddenFields?: Record<string, string>
+  // Background queue path (lot / extra job photos): photos are saved on the
+  // device and uploaded straight to R2 in the background — the form is free
+  // again as soon as they're saved. Takes precedence over `action`.
+  queueTarget?: PhotoTarget
   // 'photo' (default): lot/extra job photos — Before/During/After + category.
   // 'file': Files page — photos and PDFs, no type/category; PDFs skip compression.
   mode?: 'photo' | 'file'
@@ -28,11 +35,12 @@ const PHOTO_TYPES = [
   { value: 'after',  label: 'After' },
 ] as const
 
-export default function PhotoUpload({ action, hiddenFields, mode = 'photo', onUploaded, blockedReason = null }: Props) {
+export default function PhotoUpload({ action, hiddenFields = {}, queueTarget, mode = 'photo', onUploaded, blockedReason = null }: Props) {
   const isFileMode = mode === 'file'
   const router = useRouter()
   const formRef = useRef<HTMLFormElement>(null)
   const [error, setError] = useState<string | null>(null)
+  const [queuedMsg, setQueuedMsg] = useState<string | null>(null)
   const [compressing, setCompressing] = useState(false)
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null)
   const [uploading, startUpload] = useTransition()
@@ -42,6 +50,7 @@ export default function PhotoUpload({ action, hiddenFields, mode = 'photo', onUp
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setError(null)
+    setQueuedMsg(null)
     if (blockedReason) { setError(blockedReason); return }
 
     const formData = new FormData(e.currentTarget)
@@ -53,6 +62,31 @@ export default function PhotoUpload({ action, hiddenFields, mode = 'photo', onUp
     const photoType     = formData.get('photo_type') as string
     const photoCategory = formData.get('photo_category') as string
     const notes         = formData.get('notes') as string
+
+    if (queueTarget) {
+      setCompressing(true)
+      setProgress({ current: 0, total: files.length })
+      try {
+        await enqueuePhotos(
+          files,
+          queueTarget,
+          { photoType: photoType || null, photoCategory: photoCategory || null, notes: notes?.trim() || null },
+          (done, total) => setProgress({ current: done, total }),
+        )
+        formRef.current?.reset()
+        setQueuedMsg(`${files.length} photo${files.length !== 1 ? 's' : ''} added — uploading in the background. You can keep working or move to another lot.`)
+        onUploaded?.()
+      } catch (err) {
+        setError(`Couldn't save photos on this device: ${err instanceof Error ? err.message : 'unknown error'}. Nothing was uploaded — please try again.`)
+      } finally {
+        setCompressing(false)
+        setProgress(null)
+      }
+      return
+    }
+
+    if (!action) { setError('Upload is not available here.'); return }
+    const runAction = action
 
     setCompressing(true)
     const compressedFiles: File[] = []
@@ -82,7 +116,7 @@ export default function PhotoUpload({ action, hiddenFields, mode = 'photo', onUp
         single.set('notes', notes)
         single.set('photo', compressedFiles[i], compressedFiles[i].name)
 
-        const result = await action(single)
+        const result = await runAction(single)
         if (result?.error) errors.push(`${compressedFiles[i].name}: ${result.error}`)
       }
 
@@ -176,6 +210,10 @@ export default function PhotoUpload({ action, hiddenFields, mode = 'photo', onUp
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">{blockedReason}</p>
       )}
 
+      {queuedMsg && !error && (
+        <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700 dark:bg-green-900/30 dark:text-green-400">{queuedMsg}</p>
+      )}
+
       {error && (
         <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-400">{error}</p>
       )}
@@ -186,7 +224,7 @@ export default function PhotoUpload({ action, hiddenFields, mode = 'photo', onUp
         className="w-full rounded-lg bg-green-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-green-800 active:bg-green-900 disabled:opacity-50 transition-colors"
       >
         {compressing
-          ? 'Compressing…'
+          ? (queueTarget && progress ? `Saving ${progress.current}/${progress.total}…` : 'Compressing…')
           : uploading
             ? (progress ? `Uploading ${progress.current}/${progress.total}…` : 'Uploading…')
             : isFileMode ? 'Upload file(s)' : 'Upload photo(s)'}

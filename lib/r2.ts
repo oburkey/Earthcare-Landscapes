@@ -6,10 +6,12 @@ import {
   PutObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
 } from '@aws-sdk/client-s3'
+import type { S3ClientConfig } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
-function createClient(): S3Client {
+function createClient(extra: Partial<S3ClientConfig> = {}): S3Client {
   const accountId       = process.env.CLOUDFLARE_R2_ACCOUNT_ID
   const accessKeyId     = process.env.CLOUDFLARE_R2_ACCESS_KEY_ID
   const secretAccessKey = process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY
@@ -26,6 +28,7 @@ function createClient(): S3Client {
     region: 'auto',
     endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
     credentials: { accessKeyId, secretAccessKey },
+    ...extra,
   })
 }
 
@@ -105,5 +108,40 @@ export async function getR2FileAsDataUrl(
     return `data:${mimeType};base64,${Buffer.concat(chunks).toString('base64')}`
   } catch {
     return ''
+  }
+}
+
+// Presigned PUT for a direct browser upload to one exact key. The browser
+// must send the same Content-Type header. Checksums are turned off for this
+// client: newer AWS SDKs add CRC32 checksum parameters to presigned PUTs by
+// default, which a plain browser fetch can't satisfy.
+export async function getR2PresignedPutUrl(
+  key: string,
+  contentType: string,
+  expiresInSeconds = 300
+): Promise<string> {
+  const client = createClient({
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+  })
+  return getSignedUrl(
+    client,
+    new PutObjectCommand({ Bucket: getBucket(), Key: key, ContentType: contentType }),
+    // Sign Content-Type so the URL only accepts the declared image type.
+    { expiresIn: expiresInSeconds, signableHeaders: new Set(['content-type']) }
+  )
+}
+
+// Size and content type of an object, or null if it doesn't exist.
+export async function headR2Object(
+  key: string
+): Promise<{ size: number; contentType: string | null } | null> {
+  try {
+    const res = await createClient().send(new HeadObjectCommand({ Bucket: getBucket(), Key: key }))
+    return { size: res.ContentLength ?? 0, contentType: res.ContentType ?? null }
+  } catch (e) {
+    const status = (e as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode
+    if (status === 404 || (e as { name?: string })?.name === 'NotFound') return null
+    throw e
   }
 }

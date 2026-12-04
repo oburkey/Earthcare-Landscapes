@@ -1,8 +1,9 @@
 'use client'
 
-import { useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { submitIncident, updateIncidentAdminNotes, deleteIncident, getIncidentPhotoUrl } from './actions'
-import { compressImage } from '@/lib/compressImage'
+import { enqueuePhotos, onPhotoUploaded } from '@/lib/photoQueue/queue'
+import { usePhotoQueue } from '@/lib/photoQueue/usePhotoQueue'
 import { LOGO_DATA_URL } from '@/lib/pdfAssets'
 import type { Role } from '@/types/database'
 import type { IncidentRow, SiteOption } from './SafetyView'
@@ -288,11 +289,35 @@ export default function IncidentsTab({
     }
   }
 
+  // Raw file kept here — it's resized once, when it's queued after submit.
   async function handleAddPhoto(file: File) {
-    const compressed = await compressImage(file, 1400, 1_000_000)
-    setPhotos(prev => [...prev, compressed])
-    setPhotoPreviews(prev => [...prev, URL.createObjectURL(compressed)])
+    setPhotos(prev => [...prev, file])
+    setPhotoPreviews(prev => [...prev, URL.createObjectURL(file)])
   }
+
+  // Background photo queue: photos still uploading per incident, and the
+  // saved path added to the incident as each one is confirmed.
+  const queue = usePhotoQueue()
+  const uploadingByIncident: Record<string, number> = {}
+  for (const item of queue.items) {
+    if (item.target.kind === 'incident') uploadingByIncident[item.target.id] = (uploadingByIncident[item.target.id] ?? 0) + 1
+  }
+  const photoUrlsRef = useRef(photoUrls)
+  useEffect(() => { photoUrlsRef.current = photoUrls }, [photoUrls])
+  useEffect(() => onPhotoUploaded(async (e) => {
+    if (e.target.kind !== 'incident') return
+    const incidentId = e.target.id
+    onIncidentsChange(prev => prev.map(i =>
+      i.id === incidentId && !i.photoPaths.includes(e.storagePath)
+        ? { ...i, photoPaths: [...i.photoPaths, e.storagePath] }
+        : i
+    ))
+    // Photos already loaded for this incident? Add the new one's URL too.
+    if (photoUrlsRef.current[incidentId]) {
+      const url = await getIncidentPhotoUrl(e.storagePath)
+      setPhotoUrls(prev => prev[incidentId] ? { ...prev, [incidentId]: [...prev[incidentId], url] } : prev)
+    }
+  }), [onIncidentsChange])
 
   function removePhoto(idx: number) {
     URL.revokeObjectURL(photoPreviews[idx])
@@ -323,15 +348,29 @@ export default function IncidentsTab({
     fd.set('description',      description.trim())
     fd.set('people_involved',  peopleInvolved.trim())
     fd.set('immediate_action', immediateAction.trim())
-    photos.forEach((p, i) => fd.set(`photo_${i}`, p))
 
     const result = await submitIncident(fd)
+
+    if (result?.error) { setSaving(false); setFormError(result.error); return }
+
+    const incidentId = 'id' in result && result.id ? result.id : null
+    // Incident is saved — now queue its photos for background upload. If they
+    // can't even be saved on the device, say so and stay on the form (the
+    // photos are still attached) rather than dropping them silently.
+    if (photos.length > 0) {
+      if (!incidentId) { setSaving(false); setFormError('Incident saved, but its photos could not be attached. Please add them again.'); return }
+      try {
+        await enqueuePhotos(photos, { kind: 'incident', id: incidentId }, { photoType: null, photoCategory: null, notes: null })
+      } catch (err) {
+        setSaving(false)
+        setFormError(`Incident saved, but its photos couldn't be saved on this device (${err instanceof Error ? err.message : 'unknown error'}). Please report them again from this form.`)
+        return
+      }
+    }
     setSaving(false)
 
-    if (result?.error) { setFormError(result.error); return }
-
     const newRow: IncidentRow = {
-      id:              'id' in result && result.id ? result.id : crypto.randomUUID(),
+      id:              incidentId ?? crypto.randomUUID(),
       siteId,
       siteName:        sites.find(s => s.id === siteId)?.name ?? '',
       date,
@@ -343,7 +382,7 @@ export default function IncidentsTab({
       reportedBy:      userId,
       reporterName:    userName,
       adminNotes:      null,
-      photoPaths:      'photoPaths' in result ? (result as { photoPaths: string[] }).photoPaths : [],
+      photoPaths:      [], // filled in as the queued photos finish uploading
       createdAt:       new Date().toISOString(),
     }
     onIncidentsChange(prev => [newRow, ...prev])
@@ -623,6 +662,11 @@ export default function IncidentsTab({
                       {incident.photoPaths.length > 0 && (
                         <span className="text-xs text-fg-muted">
                           · {incident.photoPaths.length} photo{incident.photoPaths.length !== 1 ? 's' : ''}
+                        </span>
+                      )}
+                      {uploadingByIncident[incident.id] > 0 && (
+                        <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                          · {uploadingByIncident[incident.id]} photo{uploadingByIncident[incident.id] !== 1 ? 's' : ''} uploading
                         </span>
                       )}
                     </div>

@@ -5,7 +5,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getR2SignedUrlSafe } from '@/lib/r2'
 import type { ExtraJobStatus } from '@/types/database'
 import { EXTRA_JOB_STATUS_CONFIG, PHOTO_TYPE_LABELS, formatDate, formatPerthDateTime, PHOTO_CATEGORY_LABELS, PHOTO_CATEGORY_BADGE_CLASS } from '@/lib/lotStatus'
-import { uploadExtraJobPhoto, setExtraJobDelayed, clearExtraJobDelayed } from './actions'
+import { setExtraJobDelayed, clearExtraJobDelayed } from './actions'
 import EditExtraJobForm from './EditExtraJobForm'
 import ExtraJobLineItems from './ExtraJobLineItems'
 import ExtraJobInvoicingToggles from './ExtraJobInvoicingToggles'
@@ -14,6 +14,7 @@ import { getExtraJobPresetRates } from './pricing-actions'
 import { MULCH_PRESET_OPTIONS } from '@/lib/extraJobPresets'
 import { EXTRA_JOB_LINES_SELECT, EXTRA_JOB_SECTIONS_SELECT, toExtraJobSections } from '@/lib/extraJobLines'
 import PhotoUpload from '@/app/_components/PhotoUpload'
+import PendingPhotos from '@/app/_components/PendingPhotos'
 import DelayControl from '@/app/_components/DelayControl'
 import SourceQuotePdf from './SourceQuotePdf'
 
@@ -30,11 +31,6 @@ export async function generateMetadata({ params }: Props) {
     .eq('id', extraJobId)
     .single()
   return { title: data ? `${data.title} — Earthcare Landscapes` : 'Extra Job' }
-}
-
-async function uploadExtraJobPhotoAction(formData: FormData) {
-  'use server'
-  return uploadExtraJobPhoto(null, formData)
 }
 
 export default async function ExtraJobPage({ params }: Props) {
@@ -283,11 +279,9 @@ export default async function ExtraJobPage({ params }: Props) {
           <h2 className="text-base font-semibold text-fg-secondary mb-3">Photos</h2>
 
           <div className="rounded-xl border border-border bg-surface p-5 mb-4">
-            <PhotoUpload
-                action={uploadExtraJobPhotoAction}
-                hiddenFields={{ extra_job_id: extraJobId, site_id: siteId, stage_id: stageId }}
-              />
+            <PhotoUpload queueTarget={{ kind: 'extra_job', id: extraJobId }} />
           </div>
+          <PendingPhotos target={{ kind: 'extra_job', id: extraJobId }} />
 
           {photos.length > 0 ? (
             <div className="space-y-4">

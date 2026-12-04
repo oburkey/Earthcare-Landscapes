@@ -494,27 +494,12 @@ export async function submitIncident(formData: FormData) {
 
   if (error) return { error: error.message }
 
-  const photoPaths: string[] = []
-  for (let i = 0; i < 10; i++) {
-    const photo = formData.get(`photo_${i}`) as File | null
-    if (!photo || !photo.size) break
-    try {
-      const bytes  = await photo.arrayBuffer()
-      const buffer = Buffer.from(bytes)
-      const safeName = photo.name.replace(/[^a-zA-Z0-9._-]/g, '_')
-      const key = `incident-photos/${data.id}/${Date.now()}-${i}-${safeName}`
-      await uploadToR2(key, buffer, photo.type || 'image/jpeg')
-      await supabase.from('incident_photos').insert({
-        incident_id:  data.id,
-        storage_path: key,
-        uploaded_by:  profile.id,
-      })
-      photoPaths.push(key)
-    } catch { /* non-fatal */ }
-  }
+  // Photos are not sent with the form any more: the client queues them for
+  // background upload once the incident exists (lib/photoQueue), which
+  // retries until each one is confirmed instead of silently dropping it.
 
   revalidatePath('/safety')
-  return { success: true, id: data.id, photoPaths }
+  return { success: true, id: data.id }
 }
 
 export async function updateIncidentAdminNotes(id: string, notes: string) {

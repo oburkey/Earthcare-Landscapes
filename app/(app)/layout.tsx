@@ -1,6 +1,7 @@
 import { requireAuth } from '@/lib/auth'
 import type { Role } from '@/types/database'
 import AppNav from './AppNav'
+import PhotoQueueIndicator from '@/app/_components/PhotoQueueIndicator'
 import { cookies } from 'next/headers'
 
 export default async function AppLayout({
@@ -19,6 +20,8 @@ export default async function AppLayout({
       <div className="pt-14 md:pt-0 md:ml-60">
         {children}
       </div>
+      {/* Background photo upload queue — keeps running across page changes. */}
+      <PhotoQueueIndicator userId={profile.id} />
     </div>
   )
 }

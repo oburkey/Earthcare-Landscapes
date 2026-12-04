@@ -4,10 +4,11 @@ import { requireAuth } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { STATUS_CONFIG, formatDate, PHOTO_TYPE_LABELS, DOC_TYPE_LABELS, PHOTO_CATEGORY_LABELS, PHOTO_CATEGORY_BADGE_CLASS } from '@/lib/lotStatus'
 import type { LotStatus } from '@/types/database'
-import { uploadLotPhoto, setLotDelayed, clearLotDelayed } from './actions'
+import { setLotDelayed, clearLotDelayed } from './actions'
 import EditLotForm from './EditLotForm'
 import HomeDesignField from './HomeDesignField'
 import PhotoUpload from '@/app/_components/PhotoUpload'
+import PendingPhotos from '@/app/_components/PendingPhotos'
 import LotDocumentUpload from './LotDocumentUpload'
 import LotDocumentRow from './LotDocumentRow'
 import LotDocumentPreview from './LotDocumentPreview'
@@ -36,11 +37,6 @@ export async function generateMetadata({ params }: Props) {
     .eq('id', lotId)
     .single()
   return { title: data ? `Lot ${data.lot_number} — Earthcare Landscapes` : 'Lot' }
-}
-
-async function uploadLotPhotoAction(formData: FormData) {
-  'use server'
-  return uploadLotPhoto(null, formData)
 }
 
 // Same Australia/Perth-anchored approach as LotQuantities.tsx's
@@ -471,11 +467,9 @@ export default async function LotPage({ params }: Props) {
         <div>
           <h2 className="text-base font-semibold text-fg-secondary mb-3">Photos</h2>
           <div className="rounded-xl border border-border bg-surface p-5 mb-4">
-            <PhotoUpload
-              action={uploadLotPhotoAction}
-              hiddenFields={{ lot_id: lotId, site_id: siteId, stage_id: stageId }}
-            />
+            <PhotoUpload queueTarget={{ kind: 'lot', id: lotId }} />
           </div>
+          <PendingPhotos target={{ kind: 'lot', id: lotId }} />
           {photos.length > 0 ? (
             <div className="space-y-4">
               {(['before', 'during', 'after'] as const).map((type) => {
