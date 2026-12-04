@@ -5,180 +5,142 @@ import { createClient } from '@/lib/supabase/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
 
 type SavedSectionItem = {
+  id?: string
   description: string
   qty: number
   unit: string
   rate: number
-  orderIndex: number
 }
 
 type SavedSection = {
+  id?: string
   name: string
-  orderIndex: number
   items: SavedSectionItem[]
   overrideSubtotal?: number | null
   excludeFromTotal?: boolean
 }
 
-// New DB ids from a save, in the same order as the sections/items sent —
-// replaceSections recreates every row, so the client must swap these in
-// before any further drag-and-drop reorder can target the right rows.
+// DB ids from a save, in the same order as the sections/items sent. Existing
+// rows keep their ids; new rows get theirs here, and the client swaps them in
+// so drag-and-drop reorders can target them.
 export type SavedQuoteIds = { id: string; itemIds: string[] }[]
 
-// Replaces all of a quote's sections + items with the given set — same
-// delete-then-reinsert pattern used for lot_quote_items in
-// sites/[siteId]/stages/[stageId]/lots/[lotId]/quote-actions.ts.
-async function replaceSections(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  quoteId: string,
-  sections: SavedSection[]
-): Promise<{ error: string } | { ids: SavedQuoteIds }> {
-  const { error: deleteError } = await supabase
-    .from('quote_sections')
-    .delete()
-    .eq('quote_id', quoteId)
-  if (deleteError) return { error: deleteError.message }
+export type SaveQuoteResult =
+  | { error: string; conflict?: boolean }
+  | { id: string; sectionIds: SavedQuoteIds; updatedAt: string }
 
-  const ids: SavedQuoteIds = []
-  for (const section of sections) {
-    const { data: sectionRow, error: sectionError } = await supabase
-      .from('quote_sections')
-      .insert({
-        quote_id:          quoteId,
-        name:              section.name,
-        order_index:       section.orderIndex,
-        override_subtotal: section.overrideSubtotal ?? null,
-        exclude_from_total: section.excludeFromTotal ?? false,
-      })
-      .select('id')
-      .single()
-    if (sectionError || !sectionRow) return { error: sectionError?.message ?? 'Failed to save section.' }
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
-    let itemIds: string[] = []
-    if (section.items.length > 0) {
-      const { data: itemRows, error: itemsError } = await supabase
-        .from('quote_line_items')
-        .insert(
-          section.items.map((item) => ({
-            section_id:  sectionRow.id,
-            description: item.description,
-            qty:         item.qty,
-            unit:        item.unit,
-            rate:        item.rate,
-            order_index: item.orderIndex,
-          }))
-        )
-        .select('id, order_index')
-      if (itemsError || !itemRows) return { error: itemsError?.message ?? 'Failed to save line items.' }
-      // Map back by order_index rather than trusting RETURNING row order.
-      const idByOrder = new Map(itemRows.map((r) => [r.order_index, r.id]))
-      itemIds = section.items.map((item) => idByOrder.get(item.orderIndex) ?? '')
-    }
-    ids.push({ id: sectionRow.id, itemIds })
-  }
-
-  return { ids }
-}
-
-export async function saveQuote(
-  formData: FormData
-): Promise<{ error: string } | { id: string; sectionIds: SavedQuoteIds }> {
+// Saves through save_quote (supabase/migration_quote_save.sql): the quote,
+// its sections and line items in one transaction. Existing rows are updated
+// in place by id, new ones inserted, removed ones deleted, and the save is
+// refused if someone else saved the quote since `expected_updated_at` (the
+// quotes.updated_at the page loaded, passed back as the exact string).
+export async function saveQuote(formData: FormData): Promise<SaveQuoteResult> {
   const profile = await requireAuth()
   if (profile.role !== 'admin' && profile.role !== 'supervisor') {
     return { error: 'Only admins and supervisors can save quotes.' }
   }
 
-  const id          = formData.get('id') as string | null
-  const siteId      = (formData.get('site_id') as string | null) || null
-  const stageId     = (formData.get('stage_id') as string | null) || null
-  const reference   = ((formData.get('reference') as string) ?? '').trim()
-  const description = ((formData.get('description') as string) ?? '').trim()
-  const status      = formData.get('status') as string
-  const rawSections = formData.get('sections') as string
-  const notes       = ((formData.get('notes') as string) ?? '').trim()
+  const id                = (formData.get('id') as string | null) || null
+  const expectedUpdatedAt = (formData.get('expected_updated_at') as string | null) || null
+  const status            = (formData.get('status') as string) || 'draft'
+
+  if (id && !expectedUpdatedAt) {
+    return { error: 'This quote is missing its version — reload the page and try again.' }
+  }
 
   const rawOverrideTotal = (formData.get('override_total') as string) ?? ''
   const parsedOverrideTotal = rawOverrideTotal === '' ? null : parseFloat(rawOverrideTotal)
-  const overrideTotal = parsedOverrideTotal === null || isNaN(parsedOverrideTotal) ? null : parsedOverrideTotal
-
-  const hideTotal = (formData.get('hide_total') as string) === 'true'
+  if (parsedOverrideTotal !== null && !Number.isFinite(parsedOverrideTotal)) {
+    return { error: 'The total override is not a valid number.' }
+  }
 
   let customTotals: { label: string; amount: number }[] = []
   try {
     const rawCustomTotals = JSON.parse((formData.get('custom_totals') as string) || '[]')
-    if (Array.isArray(rawCustomTotals)) {
-      customTotals = rawCustomTotals
-        .map((t) => ({ label: String(t?.label ?? ''), amount: Number(t?.amount) || 0 }))
-    }
+    if (!Array.isArray(rawCustomTotals)) return { error: 'Invalid custom total data.' }
+    customTotals = rawCustomTotals.map((t) => ({ label: String(t?.label ?? ''), amount: Number(t?.amount) || 0 }))
   } catch {
     return { error: 'Invalid custom total data.' }
   }
 
   let sections: SavedSection[]
   try {
-    sections = JSON.parse(rawSections || '[]')
+    sections = JSON.parse((formData.get('sections') as string) || '[]')
   } catch {
     return { error: 'Invalid section data.' }
   }
+  if (!Array.isArray(sections)) return { error: 'Invalid section data.' }
 
-  const supabase = await createClient()
-
-  if (id) {
-    const { data: updated, error } = await supabase
-      .from('quotes')
-      .update({
-        site_id:       siteId,
-        stage_id:      stageId,
-        reference,
-        description,
-        status,
-        notes,
-        override_total: overrideTotal,
-        hide_total:     hideTotal,
-        custom_totals:  customTotals,
-        updated_at:    new Date().toISOString(),
+  // Never save a blank or invalid qty/rate as $0 — refuse with the line named.
+  const payloadSections = []
+  for (const [sIdx, section] of sections.entries()) {
+    const items = []
+    for (const [iIdx, item] of (section.items ?? []).entries()) {
+      if (!isFiniteNumber(item.qty) || !isFiniteNumber(item.rate)) {
+        return { error: `Section ${sIdx + 1}, line ${iIdx + 1} has an invalid qty or rate.` }
+      }
+      items.push({
+        id:          item.id || null,
+        description: item.description ?? '',
+        qty:         item.qty,
+        unit:        item.unit ?? '',
+        rate:        item.rate,
       })
-      .eq('id', id)
-      .select('id')
-    if (error) return { error: error.message }
-    // RLS / a deleted quote makes the update match zero rows without an
-    // error — treat that as a failure rather than carrying on to replace
-    // the sections.
-    if (!updated || updated.length === 0) {
-      return { error: 'The quote could not be saved — it may have been deleted, or you no longer have permission to edit it.' }
     }
-
-    const replaced = await replaceSections(supabase, id, sections)
-    if ('error' in replaced) return replaced
-
-    revalidatePath('/quotes')
-    return { id, sectionIds: replaced.ids }
+    const override = section.overrideSubtotal
+    if (override != null && !isFiniteNumber(override)) {
+      return { error: `Section ${sIdx + 1} has an invalid subtotal override.` }
+    }
+    payloadSections.push({
+      id:                 section.id || null,
+      name:               section.name ?? '',
+      override_subtotal:  override ?? null,
+      exclude_from_total: !!section.excludeFromTotal,
+      items,
+    })
   }
 
-  const { data, error } = await supabase
-    .from('quotes')
-    .insert({
-      site_id:        siteId,
-      stage_id:       stageId,
-      reference,
-      description,
+  const supabase = await createClient()
+  const { data, error } = await supabase.rpc('save_quote', {
+    p_quote_id:            id,
+    p_expected_updated_at: id ? expectedUpdatedAt : null,
+    p_quote: {
+      site_id:        (formData.get('site_id') as string | null) || null,
+      stage_id:       (formData.get('stage_id') as string | null) || null,
+      reference:      ((formData.get('reference') as string) ?? '').trim(),
+      description:    ((formData.get('description') as string) ?? '').trim(),
       status,
-      notes,
-      override_total: overrideTotal,
-      hide_total:     hideTotal,
+      notes:          ((formData.get('notes') as string) ?? '').trim(),
+      override_total: parsedOverrideTotal,
+      hide_total:     (formData.get('hide_total') as string) === 'true',
       custom_totals:  customTotals,
-      created_by:     profile.id,
-    })
-    .select('id')
-    .single()
+    },
+    p_sections: payloadSections,
+  })
 
-  if (error) return { error: error.message }
+  if (error) {
+    if (error.code === '40001') {
+      return { error: 'Someone else saved this quote since you opened it.', conflict: true }
+    }
+    if (error.code === 'PGRST202' || error.code === '42883') {
+      return { error: `Quote saving is not set up in the database yet (save_quote). ${error.message}` }
+    }
+    return { error: error.message }
+  }
 
-  const replaced = await replaceSections(supabase, data.id, sections)
-  if ('error' in replaced) return replaced
+  const result = data as { id?: string; updated_at?: string; sections?: { id: string; item_ids: string[] }[] } | null
+  if (!result?.id || !result.updated_at || !Array.isArray(result.sections) || result.sections.length !== payloadSections.length) {
+    return { error: 'The save could not be confirmed. Reload the page to check what was saved.' }
+  }
 
   revalidatePath('/quotes')
-  return { id: data.id, sectionIds: replaced.ids }
+  return {
+    id: result.id,
+    updatedAt: result.updated_at,
+    sectionIds: result.sections.map((s) => ({ id: s.id, itemIds: s.item_ids ?? [] })),
+  }
 }
 
 // ── Reorder ──────────────────────────────────────────────────────────────────
@@ -247,8 +209,12 @@ export async function deleteQuote(
 
   const id = formData.get('id') as string
   const supabase = await createClient()
-  const { error } = await supabase.from('quotes').delete().eq('id', id)
+  const { data: deleted, error } = await supabase.from('quotes').delete().eq('id', id).select('id')
   if (error) return { error: error.message }
+  // RLS makes a blocked delete match zero rows without an error.
+  if (!deleted || deleted.length === 0) {
+    return { error: 'The quote was not deleted — it may already be gone, or you do not have permission to delete it.' }
+  }
 
   revalidatePath('/quotes')
   return null

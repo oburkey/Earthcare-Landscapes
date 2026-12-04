@@ -68,6 +68,9 @@ export type QuoteRow = {
   sections: QuoteSection[]
   notes: string
   createdAt: string
+  // quotes.updated_at as loaded — save_quote refuses the save if it has
+  // changed since (someone else saved the quote).
+  updatedAt: string | null
   // Manual override for the quote's grand total — null means use the
   // calculated sum of (possibly overridden) section subtotals.
   overrideTotal: number | null
@@ -111,8 +114,8 @@ type SaveStatus =
   | { kind: 'failed' }
 
 type SaveOutcome =
-  | { ok: true; id: string; sectionIds: SavedQuoteIds }
-  | { ok: false; message: string; stale?: boolean }
+  | { ok: true; id: string; sectionIds: SavedQuoteIds; updatedAt: string }
+  | { ok: false; message: string; stale?: boolean; conflict?: boolean }
 
 // Server auto-save runs this long after the last edit (existing quotes only —
 // a new quote is only created on the server when "Save quote" is clicked).
@@ -641,6 +644,12 @@ export default function QuotesView({
   const [listDraft, setListDraft]       = useState<QuoteDraft | null>(null)
   // A save hit a newer deployment — auto-save stops until the page is reloaded.
   const [appUpdated, setAppUpdated]     = useState(false)
+  // Quotes whose save was refused because someone else saved them first —
+  // auto-save stays off for them until the page is reloaded.
+  const [conflictIds, setConflictIds]   = useState<Set<string>>(new Set())
+  // Each quote's quotes.updated_at as last loaded or saved, sent with every
+  // save for save_quote's conflict check.
+  const versions = useRef(new Map<string, string | null>())
 
   // Latest values for timers and async saves, which outlive the render
   // they were started from.
@@ -649,8 +658,8 @@ export default function QuotesView({
     latest.current = { form, fingerprint, baseline, view, dirty, pendingDraft }
   })
 
-  // Saves run one at a time: each is a delete-and-reinsert of the quote's
-  // sections, so two overlapping saves could duplicate them.
+  // Saves run one at a time, each sending the version the previous one
+  // returned — overlapping saves would fail save_quote's conflict check.
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve())
   function queueSave<T>(fn: () => Promise<T>): Promise<T> {
     const run = saveQueue.current.then(fn)
@@ -723,6 +732,9 @@ export default function QuotesView({
   }
 
   function openEdit(q: QuoteRow) {
+    // A save made since the page loaded (e.g. an auto-save that finished
+    // after leaving the quote) has already recorded a newer version here.
+    if (!versions.current.has(q.id)) versions.current.set(q.id, q.updatedAt)
     loadForm(q.id, {
       siteId: q.siteId ?? '',
       stageId: q.stageId ?? '',
@@ -923,7 +935,10 @@ export default function QuotesView({
   // offline) — comes back as a message to show.
   async function sendSave(snapshot: QuoteFormState, quoteId: string | null): Promise<SaveOutcome> {
     const fd = new FormData()
-    if (quoteId) fd.set('id', quoteId)
+    if (quoteId) {
+      fd.set('id', quoteId)
+      fd.set('expected_updated_at', versions.current.get(quoteId) ?? '')
+    }
     fd.set('site_id', snapshot.siteId)
     fd.set('stage_id', snapshot.stageId)
     fd.set('reference', snapshot.reference)
@@ -940,8 +955,18 @@ export default function QuotesView({
       if (!result || typeof result !== 'object') {
         return { ok: false, message: `Save failed: no response from the server. ${KEPT_NOTE}` }
       }
-      if ('error' in result) return { ok: false, message: `Save failed: ${result.error} ${KEPT_NOTE}` }
-      return { ok: true, id: result.id, sectionIds: result.sectionIds }
+      if ('error' in result) {
+        if (result.conflict) {
+          return {
+            ok: false,
+            conflict: true,
+            message: `Not saved: someone else saved this quote since you opened it. ${KEPT_NOTE} To keep your version: copy anything important, reload the page, reopen this quote, choose Restore changes, then save. To keep theirs: reload and choose Discard.`,
+          }
+        }
+        return { ok: false, message: `Save failed: ${result.error} ${KEPT_NOTE}` }
+      }
+      versions.current.set(result.id, result.updatedAt)
+      return { ok: true, id: result.id, sectionIds: result.sectionIds, updatedAt: result.updatedAt }
     } catch (err) {
       if (isStaleDeployError(err)) {
         announceAppUpdated()
@@ -967,14 +992,15 @@ export default function QuotesView({
   }
 
   // Puts a successful save into the quotes list, and returns a function that
-  // swaps the new DB ids into a sections list. Saving recreates every
-  // section/item row; ids are matched by uid so sections added or moved
-  // while the save was running still line up (they get no id until the
-  // next save). Without this, drag-and-drop would target deleted rows.
+  // swaps the saved DB ids into a sections list. Existing rows keep their
+  // ids; rows new in this save get theirs here. Matched by uid so sections
+  // added or moved while the save was running still line up (they get no id
+  // until the next save). Drag-and-drop reorders need these ids.
   function recordSaved(
     snapshot: QuoteFormState,
     savedId: string,
     sectionIds: SavedQuoteIds,
+    updatedAt: string,
     isNewQuote: boolean,
     names: { siteName: string | null; stageName: string | null },
   ): (list: QuoteSection[]) => QuoteSection[] {
@@ -1006,6 +1032,7 @@ export default function QuotesView({
       overrideTotal: snapshot.overrideTotal,
       hideTotal: snapshot.hideTotal,
       customTotals: snapshot.customTotals,
+      updatedAt,
     }
     if (isNewQuote) {
       setQuotes((prev) => [{ id: savedId, ...fields, stageName: names.stageName, createdAt: new Date().toISOString() }, ...prev])
@@ -1033,7 +1060,7 @@ export default function QuotesView({
       setSaveStatus({ kind: 'saving' })
       const outcome = await sendSave(snapshot, isNewQuote ? null : quoteKey)
       if (outcome.ok) {
-        const withIds = recordSaved(snapshot, outcome.id, outcome.sectionIds, isNewQuote, names)
+        const withIds = recordSaved(snapshot, outcome.id, outcome.sectionIds, outcome.updatedAt, isNewQuote, names)
         setSections((cur) => withIds(cur))
       }
       return { snapFp, outcome }
@@ -1045,6 +1072,7 @@ export default function QuotesView({
       setSaveStatus({ kind: 'failed' })
       setActionError(outcome.message)
       if (outcome.stale) setAppUpdated(true)
+      if (outcome.conflict && !isNewQuote) setConflictIds((prev) => new Set(prev).add(quoteKey))
       return
     }
 
@@ -1089,10 +1117,11 @@ export default function QuotesView({
           setActionError(outcome.message)
           if (outcome.stale) setAppUpdated(true)
         }
+        if (outcome.conflict) setConflictIds((prev) => new Set(prev).add(quoteId))
         return
       }
 
-      const withIds = recordSaved(snapshot, quoteId, outcome.sectionIds, false, names)
+      const withIds = recordSaved(snapshot, quoteId, outcome.sectionIds, outcome.updatedAt, false, names)
       // Draft now matches the server — drop it.
       const draft = readDraft(quoteId)
       if (draft && fingerprintQuote(draft.form) === snapFp) clearDraft(quoteId)
@@ -1115,10 +1144,11 @@ export default function QuotesView({
   // for Restore / Discard, or once the app has been updated underneath us.
   useEffect(() => {
     if (!canEdit || view === 'list' || view === 'new' || !dirty || pendingDraft || appUpdated || saving) return
+    if (conflictIds.has(view)) return
     const delay = saveStatus.kind === 'failed' ? AUTO_SAVE_RETRY_MS : AUTO_SAVE_DELAY_MS
     const timer = setTimeout(() => { void autoSaveRef.current() }, delay)
     return () => clearTimeout(timer)
-  }, [canEdit, view, dirty, fingerprint, pendingDraft, appUpdated, saving, saveStatus])
+  }, [canEdit, view, dirty, fingerprint, pendingDraft, appUpdated, saving, saveStatus, conflictIds])
 
   // Local draft: written DRAFT_DELAY_MS after the last edit. Not while an
   // older draft is waiting for Restore / Discard (it would overwrite it).
