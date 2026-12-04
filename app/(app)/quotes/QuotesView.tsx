@@ -1,10 +1,17 @@
 'use client'
 
-import { Fragment, useOptimistic, useState, useTransition } from 'react'
+import { Fragment, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from 'react'
 import {
   saveQuote, deleteQuote, getStagesForSite, convertQuoteToExtraJob,
   reorderQuoteSections, reorderQuoteLineItems,
 } from './actions'
+import type { SavedQuoteIds } from './actions'
+import {
+  fingerprintQuote, readDraft, writeDraft, clearDraft, formatSavedTime,
+  type QuoteDraft, type QuoteFormState,
+} from './quoteDraft'
+import { announceAppUpdated, isStaleDeployError } from '@/lib/staleDeploy'
+import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard'
 import { LOGO_DATA_URL } from '@/lib/pdfAssets'
 import { LABOUR_HOURLY_RATE, BOBCAT_HOURLY_RATE } from '@/lib/pricingPresets'
 import {
@@ -95,7 +102,59 @@ export type ConversionMap = Record<string, ConversionInfo>
 
 type Filter = 'all' | 'draft' | 'sent' | 'accepted'
 
+// ── Save status / auto-save ───────────────────────────────────────────────────
+
+type SaveStatus =
+  | { kind: 'idle' }
+  | { kind: 'saving' }
+  | { kind: 'saved'; at: Date }
+  | { kind: 'failed' }
+
+type SaveOutcome =
+  | { ok: true; id: string; sectionIds: SavedQuoteIds }
+  | { ok: false; message: string; stale?: boolean }
+
+// Server auto-save runs this long after the last edit (existing quotes only —
+// a new quote is only created on the server when "Save quote" is clicked).
+const AUTO_SAVE_DELAY_MS = 10_000
+// Retry delay after a failed auto-save.
+const AUTO_SAVE_RETRY_MS = 30_000
+// Local draft is written this long after the last edit.
+const DRAFT_DELAY_MS = 2_000
+
+const LEAVE_MESSAGE =
+  'This quote has unsaved changes. Leave anyway?\n\nA draft is kept on this device and will be offered when you reopen the quote.'
+
+const KEPT_NOTE = 'Your changes are still here and a copy is kept on this device.'
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+// "Saved 2:41pm" / "Unsaved changes" / "Save failed" next to the builder's
+// title and its Save button.
+function SaveStatusLabel({ status, dirty, isNew, draftPending }: {
+  status: SaveStatus
+  dirty: boolean
+  isNew: boolean
+  draftPending: boolean
+}) {
+  let text: string
+  let tone: string
+  if (status.kind === 'saving') {
+    text = 'Saving…'; tone = 'text-fg-muted'
+  } else if (status.kind === 'failed') {
+    text = 'Save failed'; tone = 'text-red-600 dark:text-red-400 font-medium'
+  } else if (draftPending) {
+    text = 'Auto-save paused'; tone = 'text-amber-700 dark:text-amber-400'
+  } else if (dirty) {
+    text = isNew ? 'Unsaved changes · not saved until you click Save quote' : 'Unsaved changes'
+    tone = 'text-amber-700 dark:text-amber-400 font-medium'
+  } else if (status.kind === 'saved') {
+    text = `Saved ${formatSavedTime(status.at)}`; tone = 'text-green-700 dark:text-green-400'
+  } else {
+    text = isNew ? 'Not saved yet' : 'No unsaved changes'; tone = 'text-fg-muted'
+  }
+  return <span role="status" aria-live="polite" className={`text-xs ${tone}`}>{text}</span>
+}
 
 function fmt(n: number): string {
   return '$' + n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -564,18 +623,81 @@ export default function QuotesView({
   const [convertIncludeOptional, setConvertIncludeOptional] = useState(false)
   const [loadingStages, setLoadingStages]     = useState(false)
 
+  // ── Save status, local draft & auto-save state ──────────────────────────────
+  // `baseline` is the fingerprint of the form as last loaded or saved; the
+  // form has unsaved changes whenever its fingerprint differs from it.
+
+  const form = useMemo<QuoteFormState>(
+    () => ({ siteId, stageId, reference, description, status, sections, notes, overrideTotal, hideTotal, customTotals }),
+    [siteId, stageId, reference, description, status, sections, notes, overrideTotal, hideTotal, customTotals]
+  )
+  const fingerprint = useMemo(() => fingerprintQuote(form), [form])
+  const [baseline, setBaseline]         = useState('')
+  const dirty = view !== 'list' && fingerprint !== baseline
+  const [saveStatus, setSaveStatus]     = useState<SaveStatus>({ kind: 'idle' })
+  // A local draft found when the quote was opened, waiting for Restore / Discard.
+  const [pendingDraft, setPendingDraft] = useState<QuoteDraft | null>(null)
+  // Unsaved new-quote draft, offered on the list view.
+  const [listDraft, setListDraft]       = useState<QuoteDraft | null>(null)
+  // A save hit a newer deployment — auto-save stops until the page is reloaded.
+  const [appUpdated, setAppUpdated]     = useState(false)
+
+  // Latest values for timers and async saves, which outlive the render
+  // they were started from.
+  const latest = useRef({ form, fingerprint, baseline, view, dirty, pendingDraft })
+  useEffect(() => {
+    latest.current = { form, fingerprint, baseline, view, dirty, pendingDraft }
+  })
+
+  // Saves run one at a time: each is a delete-and-reinsert of the quote's
+  // sections, so two overlapping saves could duplicate them.
+  const saveQueue = useRef<Promise<unknown>>(Promise.resolve())
+  function queueSave<T>(fn: () => Promise<T>): Promise<T> {
+    const run = saveQueue.current.then(fn)
+    saveQueue.current = run.catch(() => undefined)
+    return run
+  }
+
   // ── Navigation ─────────────────────────────────────────────────────────────
 
+  function applyForm(f: QuoteFormState) {
+    setSiteId(f.siteId); setStageId(f.stageId); setReference(f.reference); setDescription(f.description)
+    setStatus(f.status); setSections(f.sections); setNotes(f.notes)
+    setOverrideTotal(f.overrideTotal); setHideTotal(f.hideTotal); setCustomTotals(f.customTotals)
+  }
+
+  function setSavedBaseline(fp: string) {
+    latest.current.baseline = fp
+    setBaseline(fp)
+  }
+
+  // Opens the builder on `f` as the saved state, and offers any local draft
+  // for this quote ('new' or its id) that differs from it.
+  function loadForm(key: string, f: QuoteFormState) {
+    applyForm(f)
+    const fp = fingerprintQuote(f)
+    setSavedBaseline(fp)
+    setConvertValidation(false); setIncludeGst(false); setHidePricing(false)
+    setActionError(null)
+    setSaveStatus({ kind: 'idle' })
+    const draft = readDraft(key)
+    if (draft && fingerprintQuote(draft.form) !== fp) {
+      setPendingDraft(draft)
+    } else {
+      if (draft) clearDraft(key)
+      setPendingDraft(null)
+    }
+    setView(key)
+  }
+
   function openNew() {
-    setSiteId(''); setStageId(''); setReference(''); setDescription('')
-    setStatus('draft')
-    setSections(withUids([{ name: '', orderIndex: 0, items: [{ description: 'Administration & Preliminary', qty: 1, unit: 'item', rate: 500, orderIndex: 0 }], overrideSubtotal: null }]))
-    setNotes('')
-    setOverrideTotal(null)
-    setHideTotal(false)
-    setCustomTotals([])
-    setFormStages([]); setConvertValidation(false); setIncludeGst(false); setHidePricing(false)
-    setActionError(null); setView('new'); setPickerOpen(false)
+    setFormStages([])
+    loadForm('new', {
+      siteId: '', stageId: '', reference: '', description: '', status: 'draft',
+      sections: withUids([{ name: '', orderIndex: 0, items: [{ description: 'Administration & Preliminary', qty: 1, unit: 'item', rate: 500, orderIndex: 0 }], overrideSubtotal: null }]),
+      notes: '', overrideTotal: null, hideTotal: false, customTotals: [],
+    })
+    setPickerOpen(false)
   }
 
   // Copies a template's sections/items into a fresh quote — same shape as
@@ -583,10 +705,10 @@ export default function QuotesView({
   // as the "strip any stray ids" step (there are none, but it's the same
   // helper used everywhere else to normalize order_index after edits).
   function applyPreset(preset: QuotePreset) {
-    setSiteId(''); setStageId(''); setReference(''); setDescription('')
-    setStatus('draft')
-    setSections(
-      preset.sections.length > 0
+    setFormStages([])
+    loadForm('new', {
+      siteId: '', stageId: '', reference: '', description: '', status: 'draft',
+      sections: preset.sections.length > 0
         ? withUids(reindex(preset.sections.map((s) => ({
             name: s.name,
             orderIndex: 0,
@@ -594,32 +716,25 @@ export default function QuotesView({
             overrideSubtotal: null,
             excludeFromTotal: s.excludeFromTotal ?? false,
           }))))
-        : [emptySection(0)]
-    )
-    setNotes('')
-    setOverrideTotal(null)
-    setHideTotal(false)
-    setCustomTotals([])
-    setFormStages([]); setConvertValidation(false); setIncludeGst(false); setHidePricing(false)
-    setActionError(null); setView('new'); setPickerOpen(false)
+        : [emptySection(0)],
+      notes: '', overrideTotal: null, hideTotal: false, customTotals: [],
+    })
+    setPickerOpen(false)
   }
 
   function openEdit(q: QuoteRow) {
-    setSiteId(q.siteId ?? '')
-    setStageId(q.stageId ?? '')
-    setReference(q.reference)
-    setDescription(q.description)
-    setStatus(q.status)
-    setSections(q.sections.length > 0 ? withUids(q.sections) : [emptySection(0)])
-    setNotes(q.notes)
-    setOverrideTotal(q.overrideTotal ?? null)
-    setHideTotal(q.hideTotal ?? false)
-    setCustomTotals(q.customTotals ?? [])
-    setConvertValidation(false)
-    setIncludeGst(false)
-    setHidePricing(false)
-    setActionError(null)
-    setView(q.id)
+    loadForm(q.id, {
+      siteId: q.siteId ?? '',
+      stageId: q.stageId ?? '',
+      reference: q.reference,
+      description: q.description,
+      status: q.status,
+      sections: q.sections.length > 0 ? withUids(q.sections) : [emptySection(0)],
+      notes: q.notes,
+      overrideTotal: q.overrideTotal ?? null,
+      hideTotal: q.hideTotal ?? false,
+      customTotals: q.customTotals ?? [],
+    })
     if (q.siteId) {
       fetchFormStages(q.siteId)
     } else {
@@ -629,6 +744,52 @@ export default function QuotesView({
 
   function closeBuilder() {
     setView('list'); setActionError(null)
+    setPendingDraft(null)
+    setSaveStatus({ kind: 'idle' })
+    setListDraft(readDraft('new'))
+  }
+
+  // Back / Cancel: confirm first if anything is unsaved, and keep a draft.
+  function requestClose() {
+    if (dirty || saveStatus.kind === 'saving') {
+      if (!confirm(LEAVE_MESSAGE)) return
+      if (dirty && !pendingDraft && view !== 'list') writeDraft(view, form)
+    }
+    closeBuilder()
+  }
+
+  // ── Local draft: restore / discard ──────────────────────────────────────────
+
+  function restoreDraft() {
+    if (!pendingDraft) return
+    const f = { ...pendingDraft.form, sections: withUids(pendingDraft.form.sections) }
+    applyForm(f)
+    setPendingDraft(null)
+    if (f.siteId) fetchFormStages(f.siteId)
+    else setFormStages([])
+  }
+
+  function discardDraft() {
+    if (!pendingDraft || view === 'list') return
+    if (!confirm(`Discard the unsaved changes from ${formatSavedTime(new Date(pendingDraft.savedAt))}? This can't be undone.`)) return
+    clearDraft(view)
+    setPendingDraft(null)
+  }
+
+  // List view: reopen the unsaved new quote straight into the builder.
+  function resumeNewDraft() {
+    const d = readDraft('new')
+    if (!d) { setListDraft(null); return }
+    openNew()
+    applyForm({ ...d.form, sections: withUids(d.form.sections) })
+    setPendingDraft(null)
+    if (d.form.siteId) fetchFormStages(d.form.siteId)
+  }
+
+  function discardNewDraft() {
+    if (!confirm("Discard the unsaved new quote? This can't be undone.")) return
+    clearDraft('new')
+    setListDraft(null)
   }
 
   // ── Section / line item helpers ─────────────────────────────────────────────
@@ -757,59 +918,237 @@ export default function QuotesView({
 
   // ── Save ───────────────────────────────────────────────────────────────────
 
+  // Sends one save. Never throws: every failure — an error returned by the
+  // action, or the call itself failing (stale deployment, signed out,
+  // offline) — comes back as a message to show.
+  async function sendSave(snapshot: QuoteFormState, quoteId: string | null): Promise<SaveOutcome> {
+    const fd = new FormData()
+    if (quoteId) fd.set('id', quoteId)
+    fd.set('site_id', snapshot.siteId)
+    fd.set('stage_id', snapshot.stageId)
+    fd.set('reference', snapshot.reference)
+    fd.set('description', snapshot.description)
+    fd.set('status', snapshot.status)
+    fd.set('sections', JSON.stringify(snapshot.sections))
+    fd.set('notes', snapshot.notes)
+    fd.set('override_total', snapshot.overrideTotal != null ? String(snapshot.overrideTotal) : '')
+    fd.set('hide_total', String(snapshot.hideTotal))
+    fd.set('custom_totals', JSON.stringify(snapshot.customTotals))
+
+    try {
+      const result = await saveQuote(fd)
+      if (!result || typeof result !== 'object') {
+        return { ok: false, message: `Save failed: no response from the server. ${KEPT_NOTE}` }
+      }
+      if ('error' in result) return { ok: false, message: `Save failed: ${result.error} ${KEPT_NOTE}` }
+      return { ok: true, id: result.id, sectionIds: result.sectionIds }
+    } catch (err) {
+      if (isStaleDeployError(err)) {
+        announceAppUpdated()
+        return {
+          ok: false,
+          stale: true,
+          message: `Save failed: the app was updated (or you were signed out) since this page was opened. ${KEPT_NOTE} Copy anything important, reload the page, then reopen this quote and choose Restore.`,
+        }
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return { ok: false, message: `Save failed: no internet connection. ${KEPT_NOTE} Save again once you're back online.` }
+      }
+      const detail = err instanceof Error && err.message ? err.message : 'unknown error'
+      return { ok: false, message: `Save failed: ${detail}. ${KEPT_NOTE}` }
+    }
+  }
+
+  function resolveNames(snapshot: QuoteFormState) {
+    return {
+      siteName:  sites.find((s) => s.id === snapshot.siteId)?.name ?? null,
+      stageName: formStages.find((s) => s.id === snapshot.stageId)?.name ?? null,
+    }
+  }
+
+  // Puts a successful save into the quotes list, and returns a function that
+  // swaps the new DB ids into a sections list. Saving recreates every
+  // section/item row; ids are matched by uid so sections added or moved
+  // while the save was running still line up (they get no id until the
+  // next save). Without this, drag-and-drop would target deleted rows.
+  function recordSaved(
+    snapshot: QuoteFormState,
+    savedId: string,
+    sectionIds: SavedQuoteIds,
+    isNewQuote: boolean,
+    names: { siteName: string | null; stageName: string | null },
+  ): (list: QuoteSection[]) => QuoteSection[] {
+    const sectionIdByUid = new Map<string, string>()
+    const itemIdByUid = new Map<string, string>()
+    snapshot.sections.forEach((s, sIdx) => {
+      const saved = sectionIds[sIdx]
+      if (!saved) return
+      if (s.uid) sectionIdByUid.set(s.uid, saved.id)
+      s.items.forEach((item, iIdx) => {
+        if (item.uid && saved.itemIds[iIdx]) itemIdByUid.set(item.uid, saved.itemIds[iIdx])
+      })
+    })
+    const withIds = (list: QuoteSection[]) => list.map((s) => ({
+      ...s,
+      id: s.uid ? sectionIdByUid.get(s.uid) : undefined,
+      items: s.items.map((item) => ({ ...item, id: item.uid ? itemIdByUid.get(item.uid) : undefined })),
+    }))
+
+    const fields = {
+      siteId: snapshot.siteId || null,
+      siteName: names.siteName,
+      stageId: snapshot.stageId || null,
+      reference: snapshot.reference,
+      description: snapshot.description,
+      status: snapshot.status,
+      sections: withIds(snapshot.sections),
+      notes: snapshot.notes,
+      overrideTotal: snapshot.overrideTotal,
+      hideTotal: snapshot.hideTotal,
+      customTotals: snapshot.customTotals,
+    }
+    if (isNewQuote) {
+      setQuotes((prev) => [{ id: savedId, ...fields, stageName: names.stageName, createdAt: new Date().toISOString() }, ...prev])
+    } else {
+      setQuotes((prev) => prev.map((q) => q.id === savedId
+        ? { ...q, ...fields, stageName: names.stageName ?? (q.stageId === fields.stageId ? q.stageName : null) }
+        : q))
+    }
+    return withIds
+  }
+
+  // "Save quote" button.
   async function handleSave() {
+    const quoteKey = view
+    if (quoteKey === 'list') return
+    const isNewQuote = quoteKey === 'new'
     setSaving(true)
     setActionError(null)
 
-    const fd = new FormData()
-    if (view !== 'new' && view !== 'list') fd.set('id', view)
-    fd.set('site_id', siteId)
-    fd.set('stage_id', stageId)
-    fd.set('reference', reference)
-    fd.set('description', description)
-    fd.set('status', status)
-    fd.set('sections', JSON.stringify(sections))
-    fd.set('notes', notes)
-    fd.set('override_total', overrideTotal != null ? String(overrideTotal) : '')
-    fd.set('hide_total', String(hideTotal))
-    fd.set('custom_totals', JSON.stringify(customTotals))
-
-    const result = await saveQuote(fd)
+    // Waits for any auto-save already running, then saves the latest form.
+    const { snapFp, outcome } = await queueSave(async () => {
+      const snapshot = latest.current.form
+      const snapFp = latest.current.fingerprint
+      const names = resolveNames(snapshot)
+      setSaveStatus({ kind: 'saving' })
+      const outcome = await sendSave(snapshot, isNewQuote ? null : quoteKey)
+      if (outcome.ok) {
+        const withIds = recordSaved(snapshot, outcome.id, outcome.sectionIds, isNewQuote, names)
+        setSections((cur) => withIds(cur))
+      }
+      return { snapFp, outcome }
+    })
     setSaving(false)
 
-    if ('error' in result) {
-      setActionError(result.error)
+    if (!outcome.ok) {
+      writeDraft(quoteKey, latest.current.form)
+      setSaveStatus({ kind: 'failed' })
+      setActionError(outcome.message)
+      if (outcome.stale) setAppUpdated(true)
       return
     }
 
-    // Saving recreates every section/item row, so swap in the new ids —
-    // otherwise drag-and-drop after reopening would target deleted rows.
-    const savedSections = sections.map((s, sIdx) => ({
-      ...s,
-      id: result.sectionIds[sIdx]?.id,
-      items: s.items.map((item, iIdx) => ({ ...item, id: result.sectionIds[sIdx]?.itemIds[iIdx] || undefined })),
-    }))
+    clearDraft(quoteKey)
+    setSavedBaseline(snapFp)
 
-    const resolvedSiteName = sites.find((s) => s.id === siteId)?.name ?? null
-    const resolvedStageName = formStages.find((s) => s.id === stageId)?.name ?? null
-
-    if (view === 'new') {
-      setQuotes((prev) => [
-        { id: result.id, siteId: siteId || null, siteName: resolvedSiteName, stageId: stageId || null, stageName: resolvedStageName, reference, description, status, sections: savedSections, notes, createdAt: new Date().toISOString(), overrideTotal, hideTotal, customTotals },
-        ...prev,
-      ])
-    } else {
-      setQuotes((prev) =>
-        prev.map((q) =>
-          q.id === view
-            ? { ...q, siteId: siteId || null, siteName: resolvedSiteName, stageId: stageId || null, stageName: resolvedStageName, reference, description, status, sections: savedSections, notes, overrideTotal, hideTotal, customTotals }
-            : q
-        )
-      )
+    // Normal case: saved exactly what's on screen — back to the list.
+    if (latest.current.fingerprint === snapFp) {
+      closeBuilder()
+      return
     }
 
-    closeBuilder()
+    // Edited while the save was running: stay on the quote so those edits
+    // aren't lost. A new quote now exists, so it carries on as that quote
+    // and auto-save picks up the rest.
+    setSaveStatus({ kind: 'saved', at: new Date() })
+    if (isNewQuote) {
+      latest.current.view = outcome.id
+      setView(outcome.id)
+    }
+    writeDraft(outcome.id, latest.current.form)
   }
+
+  // Background save of an existing quote, AUTO_SAVE_DELAY_MS after edits stop.
+  async function autoSave() {
+    const quoteId = latest.current.view
+    if (quoteId === 'list' || quoteId === 'new') return
+    await queueSave(async () => {
+      const cur = latest.current
+      if (cur.view !== quoteId || cur.pendingDraft || cur.fingerprint === cur.baseline) return
+      const snapshot = cur.form
+      const snapFp = cur.fingerprint
+      const names = resolveNames(snapshot)
+      setSaveStatus({ kind: 'saving' })
+      const outcome = await sendSave(snapshot, quoteId)
+      const stillOpen = latest.current.view === quoteId
+
+      if (!outcome.ok) {
+        if (stillOpen) {
+          writeDraft(quoteId, latest.current.form)
+          setSaveStatus({ kind: 'failed' })
+          setActionError(outcome.message)
+          if (outcome.stale) setAppUpdated(true)
+        }
+        return
+      }
+
+      const withIds = recordSaved(snapshot, quoteId, outcome.sectionIds, false, names)
+      // Draft now matches the server — drop it.
+      const draft = readDraft(quoteId)
+      if (draft && fingerprintQuote(draft.form) === snapFp) clearDraft(quoteId)
+      if (stillOpen) {
+        setSections((list) => withIds(list))
+        setSavedBaseline(snapFp)
+        if (latest.current.fingerprint === snapFp) clearDraft(quoteId)
+        setSaveStatus({ kind: 'saved', at: new Date() })
+        setActionError(null)
+      }
+    })
+  }
+
+  // Timers call the latest render's autoSave.
+  const autoSaveRef = useRef(autoSave)
+  useEffect(() => { autoSaveRef.current = autoSave })
+
+  // Server auto-save: existing quotes, AUTO_SAVE_DELAY_MS after the last edit
+  // (or AUTO_SAVE_RETRY_MS after a failure). Paused while a draft is waiting
+  // for Restore / Discard, or once the app has been updated underneath us.
+  useEffect(() => {
+    if (!canEdit || view === 'list' || view === 'new' || !dirty || pendingDraft || appUpdated || saving) return
+    const delay = saveStatus.kind === 'failed' ? AUTO_SAVE_RETRY_MS : AUTO_SAVE_DELAY_MS
+    const timer = setTimeout(() => { void autoSaveRef.current() }, delay)
+    return () => clearTimeout(timer)
+  }, [canEdit, view, dirty, fingerprint, pendingDraft, appUpdated, saving, saveStatus])
+
+  // Local draft: written DRAFT_DELAY_MS after the last edit. Not while an
+  // older draft is waiting for Restore / Discard (it would overwrite it).
+  useEffect(() => {
+    if (view === 'list' || !dirty || pendingDraft) return
+    const timer = setTimeout(() => writeDraft(view, latest.current.form), DRAFT_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [view, dirty, fingerprint, pendingDraft])
+
+  // Write the draft immediately when the page is hidden or closed (iPad
+  // app switch, tab close) and when leaving the Quotes page.
+  useEffect(() => {
+    function flushDraft() {
+      const cur = latest.current
+      if (cur.view !== 'list' && cur.dirty && !cur.pendingDraft) writeDraft(cur.view, cur.form)
+    }
+    window.addEventListener('pagehide', flushDraft)
+    return () => {
+      window.removeEventListener('pagehide', flushDraft)
+      flushDraft()
+    }
+  }, [])
+
+  // Offer an unsaved new quote on the list when the page first loads.
+  useEffect(() => {
+    const timer = setTimeout(() => setListDraft(readDraft('new')), 0)
+    return () => clearTimeout(timer)
+  }, [])
+
+  useUnsavedChangesGuard(dirty || saving || saveStatus.kind === 'saving', LEAVE_MESSAGE)
 
   // ── Delete ─────────────────────────────────────────────────────────────────
 
@@ -823,10 +1162,21 @@ export default function QuotesView({
     const fd = new FormData()
     fd.set('id', view)
 
-    const result = await deleteQuote(fd)
+    // Let any auto-save in flight finish first, so it can't write sections
+    // back into a quote that's being deleted.
+    let result: Awaited<ReturnType<typeof deleteQuote>>
+    try {
+      result = await queueSave(() => deleteQuote(fd))
+    } catch (err) {
+      setDeleting(false)
+      setActionError(`Delete failed: ${err instanceof Error && err.message ? err.message : 'unknown error'}. Please try again.`)
+      return
+    }
     setDeleting(false)
 
     if (result?.error) { setActionError(result.error); return }
+    clearDraft(view)
+    setSavedBaseline(latest.current.fingerprint)
     setQuotes((prev) => prev.filter((q) => q.id !== view))
     closeBuilder()
   }
@@ -994,7 +1344,7 @@ export default function QuotesView({
         <div className="flex items-center gap-3 flex-wrap">
           <button
             type="button"
-            onClick={closeBuilder}
+            onClick={requestClose}
             className="flex items-center gap-1 text-sm text-fg-muted hover:text-fg transition-colors"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
@@ -1004,6 +1354,7 @@ export default function QuotesView({
           </button>
           <span className="text-fg-muted">/</span>
           <h1 className="text-xl font-semibold text-fg">{isNew ? 'New quote' : 'Edit quote'}</h1>
+          <SaveStatusLabel status={saveStatus} dirty={dirty} isNew={isNew} draftPending={!!pendingDraft} />
           {!isNew && isAdmin && (
             <>
               <div className="flex-1" />
@@ -1018,6 +1369,33 @@ export default function QuotesView({
             </>
           )}
         </div>
+
+        {pendingDraft && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 space-y-2 dark:border-amber-700 dark:bg-amber-950/40">
+            <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
+              Unsaved changes from {formatSavedTime(new Date(pendingDraft.savedAt))} were found on this device.
+            </p>
+            <p className="text-sm text-amber-800 dark:text-amber-300">
+              Restore them to carry on where you left off, or discard them to keep {isNew ? 'this new quote as it is' : 'the last saved version'}. Auto-save is paused until you choose.
+            </p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={restoreDraft}
+                className="rounded-lg bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700 transition-colors"
+              >
+                Restore changes
+              </button>
+              <button
+                type="button"
+                onClick={discardDraft}
+                className="text-sm text-amber-800 hover:text-amber-950 dark:text-amber-300 dark:hover:text-amber-100 transition-colors"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Form card */}
         <div className="rounded-xl border border-border bg-surface p-5 space-y-5">
@@ -1446,6 +1824,7 @@ export default function QuotesView({
           >
             {saving ? 'Saving…' : 'Save quote'}
           </button>
+          <SaveStatusLabel status={saveStatus} dirty={dirty} isNew={isNew} draftPending={!!pendingDraft} />
           <button
             type="button"
             onClick={handleDownloadPDF}
@@ -1487,7 +1866,7 @@ export default function QuotesView({
           )}
           <button
             type="button"
-            onClick={closeBuilder}
+            onClick={requestClose}
             className="text-sm text-fg-muted hover:text-fg-secondary transition-colors"
           >
             Cancel
@@ -1523,6 +1902,28 @@ export default function QuotesView({
           </button>
         )}
       </div>
+
+      {listDraft && canEdit && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 dark:border-amber-700 dark:bg-amber-950/40">
+          <p className="flex-1 min-w-[12rem] text-sm text-amber-900 dark:text-amber-200">
+            You have an unsaved new quote{listDraft.form.reference ? ` (${listDraft.form.reference})` : ''} from {formatSavedTime(new Date(listDraft.savedAt))} on this device.
+          </p>
+          <button
+            type="button"
+            onClick={resumeNewDraft}
+            className="rounded-lg bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700 transition-colors"
+          >
+            Open it
+          </button>
+          <button
+            type="button"
+            onClick={discardNewDraft}
+            className="text-sm text-amber-800 hover:text-amber-950 dark:text-amber-300 dark:hover:text-amber-100 transition-colors"
+          >
+            Discard
+          </button>
+        </div>
+      )}
 
       {/* Site filter */}
       <div className="flex justify-start">

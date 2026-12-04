@@ -124,7 +124,7 @@ export async function saveQuote(
   const supabase = await createClient()
 
   if (id) {
-    const { error } = await supabase
+    const { data: updated, error } = await supabase
       .from('quotes')
       .update({
         site_id:       siteId,
@@ -139,7 +139,14 @@ export async function saveQuote(
         updated_at:    new Date().toISOString(),
       })
       .eq('id', id)
+      .select('id')
     if (error) return { error: error.message }
+    // RLS / a deleted quote makes the update match zero rows without an
+    // error — treat that as a failure rather than carrying on to replace
+    // the sections.
+    if (!updated || updated.length === 0) {
+      return { error: 'The quote could not be saved — it may have been deleted, or you no longer have permission to edit it.' }
+    }
 
     const replaced = await replaceSections(supabase, id, sections)
     if ('error' in replaced) return replaced
