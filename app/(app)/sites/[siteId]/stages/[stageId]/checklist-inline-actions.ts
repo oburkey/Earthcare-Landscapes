@@ -5,6 +5,7 @@ import { requireAuth } from '@/lib/auth'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { CHECKLIST_SECTIONS, type ChecklistSectionId } from '@/lib/checklist'
 import type { ActionState } from '@/types/actions'
+import { todayInPerth } from '@/lib/emails/dateUtils'
 
 function findSection(itemKey: string): ChecklistSectionId | null {
   for (const section of CHECKLIST_SECTIONS) {
@@ -37,7 +38,7 @@ export async function toggleChecklistItemInline(
   const section = findSection(itemKey)
   if (!section) return { error: 'Unknown checklist item.' }
 
-  const today = new Date().toISOString().split('T')[0]
+  const today = todayInPerth()
 
   const supabase = await createClient()
   const { error } = await supabase

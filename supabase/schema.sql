@@ -3481,3 +3481,9 @@ NOTIFY pgrst, 'reload schema';
 -- =============================================================================
 -- END OF SCHEMA
 -- =============================================================================
+
+
+-- ── pre_starts.date default: Perth calendar date (from migration_prestarts_date_perth.sql)
+-- CURRENT_DATE is UTC, so pre-starts before 8am Perth defaulted to yesterday.
+ALTER TABLE pre_starts
+  ALTER COLUMN date SET DEFAULT (now() AT TIME ZONE 'Australia/Perth')::date;

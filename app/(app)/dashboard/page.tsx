@@ -8,6 +8,7 @@ import ExtraJobsList, { type ExtraJobItem } from './ExtraJobsList'
 import PreStartsWeek, { type PreStartDay } from './PreStartsWeek'
 import QuickAddExtraJobModal from './QuickAddExtraJobModal'
 import type { ExtraJobStatus } from '@/types/database'
+import { todayInPerth } from '@/lib/emails/dateUtils'
 
 export const metadata = { title: 'Dashboard — Earthcare Landscapes' }
 
@@ -191,9 +192,11 @@ export default async function DashboardPage() {
   const isSupervisor  = ['supervisor', 'admin'].includes(profile.role)
   const isAdmin       = profile.role === 'admin'
 
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const todayStr = toYmd(today)
+  // Perth calendar date, as a local-midnight Date so the setDate/getDay/toYmd
+  // arithmetic below stays on Perth days (the server clock is UTC).
+  const todayStr = todayInPerth()
+  const [ty, tm, td] = todayStr.split('-').map(Number)
+  const today = new Date(ty, tm - 1, td)
 
   const fortnight = new Date(today)
   fortnight.setDate(fortnight.getDate() + 14)

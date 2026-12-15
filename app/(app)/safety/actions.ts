@@ -6,6 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAuth } from '@/lib/auth'
 import { uploadToR2, deleteFromR2, getR2SignedUrlSafe } from '@/lib/r2'
 import type { Role } from '@/types/database'
+import { todayInPerth } from '@/lib/emails/dateUtils'
 import type { PreStartRow } from './SafetyView'
 
 const ROLE_LEVEL: Record<Role, number> = {
@@ -106,7 +107,10 @@ export async function submitPreStart(formData: FormData) {
   const supabase = await createClient()
 
   const siteId         = formData.get('site_id') as string
-  const date           = formData.get('date') as string
+  // Always the server's Perth date — never the client's form value or the DB
+  // default (CURRENT_DATE is UTC, so pre-starts before 8am Perth landed on
+  // yesterday). A form left open overnight would also send a stale date.
+  const date           = todayInPerth()
   const crewPresent    = JSON.parse((formData.get('crew_present') as string) || '[]') as string[]
   const weather        = JSON.parse((formData.get('weather') as string) || '[]') as string[]
   const siteHazards    = (formData.get('site_hazards') as string) || null
@@ -132,8 +136,6 @@ export async function submitPreStart(formData: FormData) {
   const notes          = (formData.get('notes') as string) || null
 
   if (!siteId) return { error: 'Site is required' }
-  if (!date)   return { error: 'Date is required' }
-
   const { data, error } = await supabase
     .from('pre_starts')
     .insert({

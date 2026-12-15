@@ -4,6 +4,7 @@ import { useActionState, useState } from 'react'
 import { updateChecklist } from './actions'
 import { CHECKLIST_SECTIONS, TOTAL_CHECKLIST_ITEMS, type ChecklistSectionId } from '@/lib/checklist'
 import type { ActionState } from '@/types/actions'
+import { todayInPerth } from '@/lib/emails/dateUtils'
 
 type ItemState = { completed: boolean; response: 'yes' | 'no' | null; date: string }
 
@@ -24,7 +25,7 @@ interface Props {
 }
 
 function todayStr(): string {
-  return new Date().toISOString().split('T')[0]
+  return todayInPerth()
 }
 
 function buildInitialState(savedItems: SavedItem[]): Record<string, ItemState> {

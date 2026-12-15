@@ -8,6 +8,7 @@ import { uploadToR2, deleteFromR2 } from '@/lib/r2'
 import { TRADE_OPTIONS, PHOTO_CATEGORIES } from '@/lib/lotStatus'
 import { CHECKLIST_SECTIONS, GATING_ITEM_KEYS } from '@/lib/checklist'
 import type { ActionState } from '@/types/actions'
+import { todayInPerth } from '@/lib/emails/dateUtils'
 import { flagLotForReview, UNAPPROVE_FIRST } from '@/lib/lotReview'
 
 const SUPERVISOR_FLAGS = ['build_complete'] as const
@@ -401,7 +402,7 @@ export async function updateChecklist(
   const stageId = formData.get('stage_id') as string
   if (!lotId) return { error: 'Lot ID is missing.' }
 
-  const today = new Date().toISOString().split('T')[0]
+  const today = todayInPerth()
 
   const rows = CHECKLIST_SECTIONS.flatMap((section) =>
     section.items.map((item) => {
@@ -492,7 +493,7 @@ export async function updateLot(
     status: newStatus,
     notes,
     completion_date:
-      newStatus === 'complete' ? new Date().toISOString().split('T')[0] : null,
+      newStatus === 'complete' ? todayInPerth() : null,
     updated_by: profile.id,
   }
 

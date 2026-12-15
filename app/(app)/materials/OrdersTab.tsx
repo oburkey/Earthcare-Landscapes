@@ -6,6 +6,7 @@ import {
   uploadOrderAttachment, deleteOrderAttachment,
   type OrderItemPayload,
 } from './orders-actions'
+import { todayInPerth } from '@/lib/emails/dateUtils'
 import { ORDER_ITEM_CATEGORIES, PLANT_TYPE_OPTIONS, MATERIAL_UNITS, defaultPriceForCategory } from './order-constants'
 import { parseBulkPlantText, isParsedLine, type BulkParseResult } from './bulk-parse'
 import type { ConversionSettingRow, ConversionLinkRow } from './SettingsTab'
@@ -207,7 +208,7 @@ function NewOrderForm({ sites, suppliers, conversionSettings, conversionLinks, o
           <div>
             <label className="block text-xs font-medium text-fg-muted mb-1">Order date</label>
             <input
-              name="order_date" type="date" defaultValue={new Date().toISOString().split('T')[0]}
+              name="order_date" type="date" defaultValue={todayInPerth()}
               className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg focus:border-green-600 focus:outline-none focus:ring-1 focus:ring-green-600"
             />
           </div>
@@ -460,7 +461,7 @@ function DeliverForm({ orderId, onDone, onStockWarning }: {
         <div>
           <label className="block text-xs font-medium text-fg-muted mb-1">Actual delivery date</label>
           <input
-            name="delivered_date" type="date" defaultValue={new Date().toISOString().split('T')[0]}
+            name="delivered_date" type="date" defaultValue={todayInPerth()}
             className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg focus:border-green-600 focus:outline-none focus:ring-1 focus:ring-green-600"
           />
         </div>

@@ -1128,8 +1128,10 @@ export default function PreStartsTab({
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-fg-secondary uppercase tracking-wide">Date *</label>
-              <input type="date" value={date} onChange={e => setDate(e.target.value)}
-                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg focus:border-border focus:outline-none" />
+              {/* Read-only: the server always records today's Perth date on submit. */}
+              <input type="date" value={date} readOnly
+                title="Pre-starts are always recorded against today's date"
+                className="w-full rounded-lg border border-border bg-surface-raised px-3 py-2 text-sm text-fg-secondary focus:border-border focus:outline-none" />
             </div>
           </div>
 

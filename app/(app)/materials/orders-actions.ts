@@ -9,6 +9,7 @@ import { ATTACHMENT_TYPES, type AttachmentType, type OrderStatus } from './order
 import { ORDER_CATEGORY_TO_MATERIAL_NAME } from './stock-constants'
 import { getActiveMaterialTypes, applyStockDelta } from './stock-deduction'
 import type { ActionState, MutationState } from '@/types/actions'
+import { todayInPerth } from '@/lib/emails/dateUtils'
 
 function canManageOrders(role: string): boolean {
   return role === 'leading_hand' || role === 'supervisor' || role === 'admin'
@@ -51,7 +52,7 @@ export async function createOrder(
   try {
     const siteId       = formData.get('site_id') as string
     const supplierId   = (formData.get('supplier_id') as string) || null
-    const orderDate     = (formData.get('order_date') as string) || new Date().toISOString().split('T')[0]
+    const orderDate     = (formData.get('order_date') as string) || todayInPerth()
     const deliveryDate  = (formData.get('delivery_date') as string) || null
     const notes         = (formData.get('notes') as string)?.trim() || null
     const status        = formData.get('status') === 'ordered' ? 'ordered' : 'draft'
@@ -239,7 +240,7 @@ export async function markOrderDelivered(
 
   try {
     const orderId       = formData.get('order_id') as string
-    const deliveredDate = (formData.get('delivered_date') as string) || new Date().toISOString().split('T')[0]
+    const deliveredDate = (formData.get('delivered_date') as string) || todayInPerth()
     const invoiceRaw    = (formData.get('invoice_amount') as string)?.trim()
     const invoiceAmount = invoiceRaw ? parseFloat(invoiceRaw) : null
     const updateStock   = formData.get('update_stock') === 'true'

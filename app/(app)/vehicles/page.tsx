@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { MACHINERY_CHECKLIST, TRUCK_CHECKLIST, isBadAnswer } from '@/lib/preStartChecklists'
 import VehicleManagement, { type VehicleFaultEntry } from './VehicleManagement'
 import type { Vehicle } from '@/types/database'
+import { todayInPerth } from '@/lib/emails/dateUtils'
 
 export const metadata = { title: 'Vehicles — Earthcare Landscapes' }
 
@@ -77,7 +78,7 @@ export default async function VehiclesPage() {
   const vehicles: Vehicle[] = (data ?? []) as Vehicle[]
 
   // Pass today from server to avoid client/server hydration mismatch on date comparisons
-  const today = new Date().toISOString().split('T')[0]
+  const today = todayInPerth()
 
   return (
     <div className="min-h-screen bg-bg">

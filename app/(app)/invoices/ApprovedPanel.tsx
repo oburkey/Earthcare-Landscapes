@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { markAsInvoiced, uploadInvoiceSnapshot, getClaimExtraJobData } from './actions'
 import { generateClaimPdfBlob, pdfFilename, generateExtraJobPdfBlob, extraJobPdfFilename, canProduceClaimSheet, type ClaimLotData } from './pdfClient'
 import { lotInvoiceTotal } from '@/lib/lotTotals'
+import { todayInPerth } from '@/lib/emails/dateUtils'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -64,7 +65,7 @@ async function downloadZip(
     const url = URL.createObjectURL(zipBlob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `Claim-Sheets-${new Date().toISOString().slice(0, 10)}.zip`
+    a.download = `Claim-Sheets-${todayInPerth()}.zip`
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
@@ -151,7 +152,7 @@ export default function ApprovedPanel({
   const [selectedLotIds, setSelectedLotIds]         = useState<Set<string>>(() => new Set(lots.filter(canProduceClaimSheet).map((l) => l.id)))
   const [selectedJobIds, setSelectedJobIds]         = useState<Set<string>>(() => new Set(extraJobs.map((j) => j.id)))
   const [selectedClaimIds, setSelectedClaimIds]     = useState<Set<string>>(() => new Set(progressClaims.map((c) => c.id)))
-  const [invoiceDate, setInvoiceDate]         = useState(() => new Date().toISOString().slice(0, 10))
+  const [invoiceDate, setInvoiceDate]         = useState(() => todayInPerth())
   const [notes, setNotes]                     = useState('')
   const [generating, setGenerating]           = useState(false)
   const [error, setError]                     = useState<string | null>(null)

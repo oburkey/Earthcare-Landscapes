@@ -492,12 +492,14 @@ function MonthView({
     onMonthCursorChange({ year: y, month: m })
   }
 
+  // `today` is the Perth date (see getPerthTodayStr) — not the device clock.
+  const [todayYear, todayMonth] = today.split('-').map(Number)
+
   function backToThisMonth() {
-    const now = new Date()
-    onMonthCursorChange({ year: now.getFullYear(), month: now.getMonth() })
+    onMonthCursorChange({ year: todayYear, month: todayMonth - 1 })
   }
 
-  const isCurrentMonth = year === new Date().getFullYear() && month === new Date().getMonth()
+  const isCurrentMonth = year === todayYear && month === todayMonth - 1
 
   return (
     <div className="space-y-4">

@@ -2,6 +2,7 @@ import { requireAuth } from '@/lib/auth'
 import { getCachedScheduleData, getCachedTradeStatusByLotIds, getCachedCalendarEvents } from '@/lib/data'
 import ScheduleView, { type LotItem, type JobItem, type SiteOption, type CalendarEvent } from './ScheduleView'
 import type { LotStatus, ExtraJobStatus } from '@/types/database'
+import { todayInPerth } from '@/lib/emails/dateUtils'
 
 export const metadata = { title: 'Schedule — Earthcare Landscapes' }
 
@@ -104,7 +105,7 @@ export default async function SchedulePage() {
     // table not yet created — show no events
   }
 
-  const today = new Date().toISOString().split('T')[0]
+  const today = todayInPerth()
 
   return (
     <div className="min-h-screen bg-bg">

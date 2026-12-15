@@ -270,7 +270,7 @@ async function fetchSiteSwms(supabase: Db, isSupervisorPlus: boolean): Promise<S
 export default async function SafetyPage() {
   const profile = await requireAuth()
   const supabase = await createClient()
-  const today = new Date().toISOString().split('T')[0]
+  const today = todayInPerth()
   const isSupervisorPlus = profile.role === 'supervisor' || profile.role === 'admin'
 
   const [
