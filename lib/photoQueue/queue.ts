@@ -58,28 +58,70 @@ const STEP_TIMEOUT_MS = 90_000
 
 let dbPromise: Promise<IDBDatabase> | null = null
 
+// iOS Safari closes IndexedDB connections while the app is in the background
+// (and the browser can close them under storage pressure). A closed
+// connection is never reusable, so forget it and open a fresh one next time.
+function forgetDb(db?: IDBDatabase) {
+  if (db) { try { db.close() } catch { /* already closed */ } }
+  dbPromise = null
+}
+
 function openDb(): Promise<IDBDatabase> {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1)
+      let req: IDBOpenDBRequest
+      try {
+        req = indexedDB.open(DB_NAME, 1)
+      } catch (e) {
+        dbPromise = null
+        reject(e instanceof Error ? e : new Error('Could not open photo storage'))
+        return
+      }
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE, { keyPath: 'id' })
       }
-      req.onsuccess = () => resolve(req.result)
+      req.onsuccess = () => {
+        const db = req.result
+        db.onclose = () => { if (dbPromise) forgetDb() }
+        db.onversionchange = () => forgetDb(db)
+        resolve(db)
+      }
       req.onerror = () => { dbPromise = null; reject(req.error ?? new Error('Could not open photo storage')) }
+      req.onblocked = () => { /* another tab is upgrading — onsuccess follows */ }
     })
   }
   return dbPromise
 }
 
-function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
-  return openDb().then((db) => new Promise<T | undefined>((resolve, reject) => {
-    const t = db.transaction(STORE, mode)
+// "InvalidStateError: database connection is closing" and friends — the
+// connection died underneath us; a fresh connection fixes it.
+function isClosedConnectionError(e: unknown): boolean {
+  if (!(e instanceof Error) && !(typeof DOMException !== 'undefined' && e instanceof DOMException)) return false
+  const err = e as { name?: string; message?: string }
+  return err.name === 'InvalidStateError' || /connection is clos|database.*clos/i.test(err.message ?? '')
+}
+
+function runTx<T>(db: IDBDatabase, mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
+  return new Promise<T | undefined>((resolve, reject) => {
+    const t = db.transaction(STORE, mode) // throws InvalidStateError on a closed connection
     const req = run(t.objectStore(STORE))
     t.oncomplete = () => resolve(req ? req.result : undefined)
     t.onerror = () => reject(t.error ?? new Error('Photo storage error'))
     t.onabort = () => reject(t.error ?? new Error('Photo storage error'))
-  }))
+  })
+}
+
+async function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
+  const db = await openDb()
+  try {
+    return await runTx(db, mode, run)
+  } catch (e) {
+    if (!isClosedConnectionError(e)) throw e
+    // Reopen once and retry; a second failure goes to the caller, which
+    // keeps the item and retries later.
+    forgetDb(db)
+    return runTx(await openDb(), mode, run)
+  }
 }
 
 const idbPut = (item: QueueItem) => tx('readwrite', (s) => s.put(item))
@@ -143,9 +185,16 @@ export function startPhotoQueue(userId: string) {
   started = true
 
   setState({ online: navigator.onLine })
-  window.addEventListener('online', () => { setState({ online: true }); retryWaitingNow() })
-  window.addEventListener('offline', () => setState({ online: false }))
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') retryWaitingNow() })
+  // Resume handlers must never throw — anything here runs straight after iOS
+  // brings the app back, when storage and network may still be waking up.
+  window.addEventListener('online', () => safely(() => { setState({ online: true }); retryWaitingNow() }))
+  window.addEventListener('offline', () => safely(() => setState({ online: false })))
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') safely(resumeAfterBackground)
+  })
+  // iOS home-screen apps restored from the back/forward cache fire pageshow
+  // (persisted) rather than a fresh load.
+  window.addEventListener('pageshow', (e) => { if (e.persisted) safely(resumeAfterBackground) })
 
   // Ask the browser not to evict queued photos under storage pressure.
   navigator.storage?.persist?.().catch(() => null)
@@ -228,6 +277,22 @@ export async function discardItem(id: string) {
 
 function replaceItem(next: QueueItem) {
   setState({ items: state.items.map((i) => i.id === next.id ? next : i) })
+}
+
+function safely(fn: () => void) {
+  try { fn() } catch (e) { console.warn('[photoQueue] resume step failed — will retry', e) }
+}
+
+// Back from the background: the old IndexedDB connection may be closed and
+// the network may not be up yet. Re-read the queue on a fresh connection (a
+// failure is fine — the next resume or retry tries again) and retry waiting
+// items.
+function resumeAfterBackground() {
+  setState({ online: navigator.onLine })
+  if (!started) return
+  reloadFromDb()
+    .catch((e) => { forgetDb(); console.warn('[photoQueue] could not re-read queue after resume', e) })
+    .finally(retryWaitingNow)
 }
 
 function retryWaitingNow() {

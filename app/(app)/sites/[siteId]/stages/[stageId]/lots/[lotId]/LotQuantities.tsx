@@ -2,7 +2,44 @@
 
 import { Fragment, useState, useMemo, useEffect, useRef, useTransition } from 'react'
 import { saveLotQuote } from './quote-actions'
-import type { QuoteItemPayload, QuoteType } from './quote-actions'
+import type { QuoteItemPayload, QuoteType, SaveQuotePayload } from './quote-actions'
+import { announceAppUpdated, isStaleDeployError } from '@/lib/staleDeploy'
+import { formatSavedTime } from '@/app/(app)/quotes/quoteDraft'
+import {
+  fingerprintQuant, readQuantDraft, writeQuantDraft, clearQuantDraft,
+  type QuantDraft, type QuantFormState,
+} from './lotQuantDraft'
+
+// Result of one save attempt. Never throws — a failed call (no signal, iOS
+// still waking up after the app was in the background, signed out, newer
+// deployment) comes back as { ok: false } so it can't reach the error screen.
+type SaveOutcome =
+  | { ok: true }
+  | { ok: false; message: string; retry: boolean }
+
+async function trySave(payload: SaveQuotePayload): Promise<SaveOutcome> {
+  try {
+    const result = await saveLotQuote(payload)
+    if (result?.error) return { ok: false, message: result.error, retry: false }
+    return { ok: true }
+  } catch (e) {
+    if (isStaleDeployError(e)) {
+      announceAppUpdated()
+      return { ok: false, message: 'The app was updated — reload to keep saving. Your numbers are kept on this device.', retry: false }
+    }
+    const digest = (e as { digest?: unknown } | null)?.digest
+    if (typeof digest === 'string' && digest.startsWith('NEXT_REDIRECT')) {
+      return { ok: false, message: 'You were signed out — sign in again to save. Your numbers are kept on this device.', retry: false }
+    }
+    console.warn('[quant sheet] save failed — will retry', e)
+    return { ok: false, message: "Couldn't reach the server — your numbers are kept on this device and will save automatically.", retry: true }
+  }
+}
+
+// Auto-save retry delays after a failed save: 5s, 10s, 20s, 40s, then every 60s.
+function retryDelayMs(attempt: number): number {
+  return Math.min(60_000, 5000 * 2 ** Math.min(attempt, 4))
+}
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -201,10 +238,16 @@ export default function LotQuantities({
   // dirtyRef tracks whether there's anything new to save since the last
   // successful save; latestRef mirrors the latest state so the deferred
   // save (fired from a setTimeout) never reads a stale closure.
-  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  // 'retrying': the last save didn't reach the server; it retries by itself.
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'retrying' | 'error'>('idle')
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const autoSaveHideRef  = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirtyRef         = useRef(false)
+  // Bumped on every edit, so a save only clears "dirty" if nothing changed
+  // while it was in flight.
+  const editSeqRef       = useRef(0)
+  const savingRef        = useRef(false)
+  const retryAttemptRef  = useRef(0)
   const latestRef        = useRef({ values, variantSel, notes, quoteType })
 
   useEffect(() => {
@@ -217,6 +260,72 @@ export default function LotQuantities({
       if (autoSaveHideRef.current) clearTimeout(autoSaveHideRef.current)
     }
   }, [])
+
+  // ── Local draft ───────────────────────────────────────────────────────────
+  // A draft found on this device that differs from the server, waiting for
+  // Restore / Discard. While it's waiting, edits aren't written over it.
+  const [pendingDraft, setPendingDraft] = useState<QuantDraft | null>(null)
+
+  function offerDraft(type: QuoteType, current: QuantFormState) {
+    const draft = readQuantDraft(lotId, type)
+    if (draft && fingerprintQuant(draft.form) !== fingerprintQuant(current)) setPendingDraft(draft)
+    else {
+      if (draft) clearQuantDraft(lotId, type)
+      setPendingDraft(null)
+    }
+  }
+
+  // On open: offer any draft left from a failed save or an app restart.
+  // Runs after mount only (localStorage isn't available during SSR).
+  useEffect(() => {
+    if (!canManage) return
+    offerDraft(quoteType, { values, variantSel, notes })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, against the initial server state
+  }, [])
+
+  // Keep the draft up to date on every edit.
+  useEffect(() => {
+    if (!dirtyRef.current || pendingDraft) return
+    writeQuantDraft(lotId, quoteType, { values, variantSel, notes })
+  }, [values, variantSel, notes, quoteType, lotId, pendingDraft])
+
+  // Back from the background / signal back: save anything still unsaved,
+  // after a short pause so iOS has the network up again.
+  useEffect(() => {
+    function resume() {
+      if (document.visibilityState !== 'visible' || !dirtyRef.current) return
+      retryAttemptRef.current = 0
+      clearAutoSaveTimer()
+      autoSaveTimerRef.current = setTimeout(() => { void performAutoSave() }, 1500)
+    }
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
+    window.addEventListener('pageshow', resume)
+    return () => {
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('online', resume)
+      window.removeEventListener('pageshow', resume)
+    }
+  })
+
+  function restoreDraft() {
+    if (!pendingDraft) return
+    const { form } = pendingDraft
+    setPendingDraft(null)
+    setValues(form.values)
+    setVariantSel(form.variantSel)
+    setNotes(form.notes)
+    setSaved(false)
+    setError(null)
+    scheduleAutoSave()
+  }
+
+  function discardDraft() {
+    if (!pendingDraft) return
+    if (!confirm(`Discard the unsaved quant sheet changes from ${formatSavedTime(new Date(pendingDraft.savedAt))}? This can't be undone.`)) return
+    clearQuantDraft(lotId, quoteType)
+    setPendingDraft(null)
+  }
 
   const cornerFlagItem = useMemo(
     () => allItems.find((i) => i.auto_calc_formula === 'corner_lot_flag'),
@@ -272,16 +381,24 @@ export default function LotQuantities({
   }
 
   function switchMode(type: QuoteType) {
+    if (dirtyRef.current && !confirm('This tab has changes that haven\'t saved yet. They\'re kept on this device and will be offered when you come back to this tab. Switch anyway?')) return
     const quote = quoteForType(type)
     clearAutoSaveTimer()
     dirtyRef.current = false
+    retryAttemptRef.current = 0
     setAutoSaveStatus('idle')
     setQuoteType(type)
-    setValues(initValues(quote))
-    setVariantSel(initVariantSel(quote, variantGroups))
-    setNotes(quote?.notes ?? '')
+    const nextForm = {
+      values: initValues(quote),
+      variantSel: initVariantSel(quote, variantGroups),
+      notes: quote?.notes ?? '',
+    }
+    setValues(nextForm.values)
+    setVariantSel(nextForm.variantSel)
+    setNotes(nextForm.notes)
     setError(null)
     setSaved(false)
+    if (canManage) offerDraft(type, nextForm)
   }
 
   function toggle(itemId: string) {
@@ -360,34 +477,60 @@ export default function LotQuantities({
     }
   }
 
+  // Never throws (it runs from timers and resume events, outside React).
   async function performAutoSave() {
     autoSaveTimerRef.current = null
     if (!dirtyRef.current || isApproved || !canEditActiveTab) return
+    // Backgrounded: iOS may freeze the request half-way. Wait for the app to
+    // come back — the resume handler saves then.
+    if (document.visibilityState === 'hidden') return
+    // A save is already running — try again once it's had time to finish.
+    if (savingRef.current) {
+      autoSaveTimerRef.current = setTimeout(() => { void performAutoSave() }, 2000)
+      return
+    }
     if (autoSaveHideRef.current) {
       clearTimeout(autoSaveHideRef.current)
       autoSaveHideRef.current = null
     }
     setAutoSaveStatus('saving')
     const { values: v, variantSel: vs, notes: n, quoteType: qt } = latestRef.current
-    const result = await saveLotQuote({
+    const seq = editSeqRef.current
+    savingRef.current = true
+    const outcome = await trySave({
       lotId, siteId, stageId,
       quoteType: qt,
       status: 'submitted',
       notes: n,
       items: buildItemsPayload(v, vs),
     })
-    if (result?.error) {
-      setAutoSaveStatus('error')
-    } else {
-      dirtyRef.current = false
+    savingRef.current = false
+    // Saved, with no edits since: the draft for that tab is no longer needed.
+    if (outcome.ok && editSeqRef.current === seq) clearQuantDraft(lotId, qt)
+    // The tab was switched while saving — that tab's state is gone, so
+    // whatever happened is no longer this screen's to show.
+    if (latestRef.current.quoteType !== qt) return
+    if (outcome.ok) {
+      retryAttemptRef.current = 0
+      if (editSeqRef.current === seq) dirtyRef.current = false
+      setError(null)
       setAutoSaveStatus('saved')
       autoSaveHideRef.current = setTimeout(() => setAutoSaveStatus('idle'), 2000)
+    } else if (outcome.retry) {
+      setAutoSaveStatus('retrying')
+      const delay = retryDelayMs(retryAttemptRef.current++)
+      clearAutoSaveTimer()
+      autoSaveTimerRef.current = setTimeout(() => { void performAutoSave() }, delay)
+    } else {
+      setAutoSaveStatus('error')
+      setError(outcome.message)
     }
   }
 
   // Called on every quant sheet edit — (re)starts the 5s debounce timer.
   function scheduleAutoSave() {
     dirtyRef.current = true
+    editSeqRef.current++
     if (isApproved || !canEditActiveTab) return
     clearAutoSaveTimer()
     autoSaveTimerRef.current = setTimeout(() => { void performAutoSave() }, 5000)
@@ -405,16 +548,37 @@ export default function LotQuantities({
     setSaved(false)
 
     const items = buildItemsPayload()
+    const seq = editSeqRef.current
+    const qt = quoteType
 
+    // trySave never throws, so a failed save can't reach the error screen
+    // (an error thrown inside a transition would).
     startTransition(async () => {
-      const result = await saveLotQuote({
-        lotId, siteId, stageId, quoteType,
+      savingRef.current = true
+      const outcome = await trySave({
+        lotId, siteId, stageId, quoteType: qt,
         status: 'submitted',
         notes,
         items,
       })
-      if (result?.error) setError(result.error)
-      else { setSaved(true); dirtyRef.current = false }
+      savingRef.current = false
+      if (outcome.ok) {
+        retryAttemptRef.current = 0
+        setSaved(true)
+        if (editSeqRef.current === seq) {
+          dirtyRef.current = false
+          clearQuantDraft(lotId, qt)
+        }
+      } else {
+        setError(outcome.message)
+        if (outcome.retry) {
+          // Keep it dirty and let auto-save keep trying.
+          dirtyRef.current = true
+          setAutoSaveStatus('retrying')
+          clearAutoSaveTimer()
+          autoSaveTimerRef.current = setTimeout(() => { void performAutoSave() }, retryDelayMs(retryAttemptRef.current++))
+        }
+      }
     })
   }
 
@@ -442,19 +606,24 @@ export default function LotQuantities({
     const items = buildItemsPayload(copiedValues, copiedVariantSel)
 
     startTransition(async () => {
-      const result = await saveLotQuote({
+      savingRef.current = true
+      const outcome = await trySave({
         lotId, siteId, stageId, quoteType,
         status: 'submitted',
         notes,
         items,
       })
-      if (result?.error) {
-        setError(result.error)
+      savingRef.current = false
+      if (!outcome.ok) {
+        // Nothing on screen has changed yet — the copy just didn't happen.
+        setError(`Copy from Estimate didn't save: ${outcome.message.replace(/ —.*$/, '')}. Try again.`)
       } else {
         setValues(copiedValues)
         setVariantSel(copiedVariantSel)
         setSaved(true)
         dirtyRef.current = false
+        clearQuantDraft(lotId, quoteType)
+        setPendingDraft(null)
       }
     })
   }
@@ -478,6 +647,19 @@ export default function LotQuantities({
         <p className="text-xs text-fg-muted">
           Last edited by {activeQuote.lastEditedByName ?? 'Unknown'} · {formatPerthDateTime(activeQuote.lastEditedAt)}
         </p>
+      )}
+
+      {/* Unsaved changes found on this device (failed save / app restarted) */}
+      {pendingDraft && canEditActiveTab && !isApproved && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+          <span>
+            Unsaved {quoteType === 'estimate' ? 'Estimate' : 'Final'} changes from {formatSavedTime(new Date(pendingDraft.savedAt))} are on this device.
+          </span>
+          <span className="flex gap-3">
+            <button type="button" onClick={() => { restoreDraft(); setOpen(true) }} className="font-medium underline-offset-2 hover:underline">Restore</button>
+            <button type="button" onClick={discardDraft} className="text-amber-800 underline-offset-2 hover:underline dark:text-amber-300">Discard</button>
+          </span>
+        </div>
       )}
 
       {/* Outer show/hide toggle */}
@@ -522,7 +704,7 @@ export default function LotQuantities({
         {autoSaveStatus !== 'idle' && (
           <span
             className={`shrink-0 text-xs font-medium ${
-              autoSaveStatus === 'error'
+              autoSaveStatus === 'error' || autoSaveStatus === 'retrying'
                 ? 'text-amber-600'
                 : autoSaveStatus === 'saved'
                   ? 'text-accent-fg'
@@ -533,7 +715,9 @@ export default function LotQuantities({
               ? 'Saving…'
               : autoSaveStatus === 'saved'
                 ? 'Saved'
-                : 'Auto-save failed — please save manually'}
+                : autoSaveStatus === 'retrying'
+                  ? 'Save failed — retrying…'
+                  : 'Auto-save failed — please save manually'}
           </span>
         )}
       </div>
