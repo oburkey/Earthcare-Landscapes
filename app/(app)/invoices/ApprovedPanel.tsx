@@ -6,6 +6,7 @@ import { markAsInvoiced, uploadInvoiceSnapshot, getClaimExtraJobData } from './a
 import { generateClaimPdfBlob, pdfFilename, generateExtraJobPdfBlob, extraJobPdfFilename, canProduceClaimSheet, type ClaimLotData } from './pdfClient'
 import { lotInvoiceTotal } from '@/lib/lotTotals'
 import { todayInPerth } from '@/lib/emails/dateUtils'
+import { saveBlob } from '@/lib/saveFile'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -62,14 +63,7 @@ async function downloadZip(
       zip.file(extraJobPdfFilename(result.data), blob)
     }
     const zipBlob = await zip.generateAsync({ type: 'blob' })
-    const url = URL.createObjectURL(zipBlob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `Claim-Sheets-${todayInPerth()}.zip`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    await saveBlob(zipBlob, `Claim-Sheets-${todayInPerth()}.zip`)
   } catch {
     onError('Failed to generate ZIP. Please try again.')
   } finally {

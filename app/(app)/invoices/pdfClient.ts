@@ -9,6 +9,7 @@ import { LOGO_DATA_URL } from '@/lib/pdfAssets'
 import { lotInvoiceTotal } from '@/lib/lotTotals'
 import type { LotSection } from './InvoicesView'
 import { sectionGroups } from '@/lib/extraJobLines'
+import { saveBlob } from '@/lib/saveFile'
 
 export type ClaimLotData = {
   id: string
@@ -313,16 +314,10 @@ export async function generateExtraJobPdfBlob(job: ClaimExtraJobData): Promise<B
   return renderHtmlToPdfBlob(CLAIM_STYLES + extraJobClaimHtml(job))
 }
 
-// Triggers a browser download for an already-fetched Blob.
-export function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+// Hands an already-made Blob to the user — a download on desktop, the share
+// sheet on iPhone / iPad (lib/saveFile.ts). Never throws.
+export function downloadBlob(blob: Blob, filename: string): Promise<void> {
+  return saveBlob(blob, filename)
 }
 
 // Converts a data: URL (as returned by getR2FileAsDataUrl on the server) to a

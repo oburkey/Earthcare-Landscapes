@@ -1,5 +1,6 @@
 'use client'
 
+import { saveBlob } from '@/lib/saveFile'
 import { useState, type Dispatch, type SetStateAction } from 'react'
 import { submitToolboxMeeting, deleteToolboxMeeting } from './actions'
 import { LOGO_DATA_URL } from '@/lib/pdfAssets'
@@ -76,18 +77,21 @@ async function downloadToolboxMeetingsPdf(
   try {
     const { default: html2pdf } = await import('html2pdf.js')
     const dateStr = new Date().toLocaleDateString('en-AU', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Australia/Perth' }).replace(/ /g, '-')
+    const filename = `Earthcare-ToolboxMeetings-${dateStr}.pdf`
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (html2pdf() as any)
+    const pdfBlob: Blob = await (html2pdf() as any)
       .set({
         margin:      0,
-        filename:    `Earthcare-ToolboxMeetings-${dateStr}.pdf`,
+        filename,
         image:       { type: 'jpeg', quality: 0.97 },
         html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' },
         jsPDF:       { unit: 'mm', format: 'a4', orientation: 'landscape' },
         pagebreak:   { mode: ['css', 'legacy'] },
       })
       .from(el)
-      .save()
+      .outputPdf('blob')
+    // Download on desktop, share sheet on iPhone / iPad.
+    await saveBlob(pdfBlob, filename)
   } catch {
     onError('Failed to generate PDF. Please try again.')
   } finally {

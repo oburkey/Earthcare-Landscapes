@@ -1,5 +1,6 @@
 'use client'
 
+import { saveBlob } from '@/lib/saveFile'
 import { useState } from 'react'
 import { LOGO_DATA_URL } from '@/lib/pdfAssets'
 import type { MonthMaterialGroup, SiteMaterialGroup } from './lib'
@@ -123,7 +124,7 @@ async function downloadPDF(contentHtml: string, filename: string, onError: (msg:
   try {
     const { default: html2pdf } = await import('html2pdf.js')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (html2pdf() as any)
+    const pdfBlob: Blob = await (html2pdf() as any)
       .set({
         margin: 0,
         filename,
@@ -133,7 +134,9 @@ async function downloadPDF(contentHtml: string, filename: string, onError: (msg:
         pagebreak: { mode: ['css', 'legacy'] },
       })
       .from(el)
-      .save()
+      .outputPdf('blob')
+    // Download on desktop, share sheet on iPhone / iPad.
+    await saveBlob(pdfBlob, filename)
   } catch {
     onError('Failed to generate PDF. Please try again.')
   } finally {

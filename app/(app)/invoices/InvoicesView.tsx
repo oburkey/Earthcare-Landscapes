@@ -1,5 +1,6 @@
 'use client'
 
+import { saveBlob } from '@/lib/saveFile'
 import { Fragment, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSyncedFlagMap } from '@/lib/useSyncedState'
@@ -521,13 +522,16 @@ async function downloadPDF(
       })
       .from(el)
 
+    let blob: Blob
     if (pageNumbers) {
       const pdf = await worker.toPdf().get('pdf')
       stampPageNumbers(pdf)
-      pdf.save(filename)
+      blob = pdf.output('blob')
     } else {
-      await worker.save()
+      blob = await worker.outputPdf('blob')
     }
+    // Download on desktop, share sheet on iPhone / iPad.
+    await saveBlob(blob, filename)
   } catch {
     onError('Failed to generate PDF. Please try again.')
   } finally {

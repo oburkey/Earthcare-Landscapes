@@ -1,5 +1,6 @@
 'use client'
 
+import { saveBlob } from '@/lib/saveFile'
 import { useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { submitPreStart, getSafetyDocUrl, deletePreStart, updatePreStart, getPreStartsPage } from './actions'
 import { compressImage } from '@/lib/compressImage'
@@ -261,18 +262,21 @@ async function downloadPreStartsPdf(
   try {
     const { default: html2pdf } = await import('html2pdf.js')
     const dateStr = new Date().toLocaleDateString('en-AU', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Australia/Perth' }).replace(/ /g, '-')
+    const filename = `Earthcare-PreStarts-${dateStr}.pdf`
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (html2pdf() as any)
+    const pdfBlob: Blob = await (html2pdf() as any)
       .set({
         margin:      0,
-        filename:    `Earthcare-PreStarts-${dateStr}.pdf`,
+        filename,
         image:       { type: 'jpeg', quality: 0.97 },
         html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' },
         jsPDF:       { unit: 'mm', format: 'a4', orientation: 'landscape' },
         pagebreak:   { mode: ['css', 'legacy'] },
       })
       .from(el)
-      .save()
+      .outputPdf('blob')
+    // Download on desktop, share sheet on iPhone / iPad.
+    await saveBlob(pdfBlob, filename)
   } catch {
     onError('Failed to generate PDF. Please try again.')
   } finally {

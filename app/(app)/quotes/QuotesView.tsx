@@ -1,5 +1,6 @@
 'use client'
 
+import { saveBlob } from '@/lib/saveFile'
 import { Fragment, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from 'react'
 import {
   saveQuote, deleteQuote, getStagesForSite, convertQuoteToExtraJob,
@@ -501,7 +502,7 @@ export async function downloadPDF(
   try {
     const { default: html2pdf } = await import('html2pdf.js')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (html2pdf() as any)
+    const pdfBlob: Blob = await (html2pdf() as any)
       .set({
         margin:      0,
         filename,
@@ -529,7 +530,9 @@ export async function downloadPDF(
           pdf.deletePage(nPages)
         }
       })
-      .save()
+      .outputPdf('blob')
+    // Download on desktop, share sheet on iPhone / iPad.
+    await saveBlob(pdfBlob, filename)
   } catch {
     onError('Failed to generate PDF. Please try again.')
   } finally {
