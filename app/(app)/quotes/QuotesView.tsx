@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { saveBlob } from '@/lib/saveFile'
 import { Fragment, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from 'react'
 import {
@@ -1276,7 +1277,7 @@ export default function QuotesView({
 
     setConvertError(null)
 
-    startConvertTransition(async () => {
+    startConvertTransition(() => runSafely(async () => {
       // Shows the "Converted" badge immediately; reverts automatically if the
       // transition ends without a matching update to `conversions` (i.e. on error).
       addOptimisticConversion({
@@ -1312,7 +1313,7 @@ export default function QuotesView({
         },
       }))
       setConvertingQuoteId(null)
-    })
+    }, setConvertError))
   }
 
   function handleExportCombined() {

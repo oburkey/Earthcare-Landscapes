@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { deleteLotDocument } from './actions'
 import type { ActionState } from '@/types/actions'
@@ -25,7 +26,7 @@ export default function LotDocumentRow({
   lotId, siteId, stageId, isAdmin,
 }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [state, action, pending] = useActionState<ActionState, FormData>(deleteLotDocument, null)
+  const [state, action, pending] = useActionState<ActionState, FormData>(safeFormAction(deleteLotDocument), null)
 
   return (
     <div className="px-4 py-3.5 space-y-2">

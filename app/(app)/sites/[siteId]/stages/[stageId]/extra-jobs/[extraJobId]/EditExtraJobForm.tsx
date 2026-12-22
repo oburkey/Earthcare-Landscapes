@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { updateExtraJob, deleteExtraJob } from './actions'
 import type { ExtraJobStatus } from '@/types/database'
@@ -30,11 +31,11 @@ export default function EditExtraJobForm({
 }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [state, action, pending] = useActionState<ActionState, FormData>(
-    updateExtraJob,
+    safeFormAction(updateExtraJob),
     null
   )
   const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(
-    deleteExtraJob,
+    safeFormAction(deleteExtraJob),
     null
   )
 

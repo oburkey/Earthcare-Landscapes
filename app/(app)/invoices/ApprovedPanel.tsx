@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useState, useTransition, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { markAsInvoiced, uploadInvoiceSnapshot, getClaimExtraJobData } from './actions'
@@ -192,7 +193,7 @@ export default function ApprovedPanel({
   function handleMarkAsInvoiced() {
     setError(null)
     setWarning(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       let snapshotPaths: Record<string, string> = {}
       if (selectedLots.length > 0 || selectedJobs.length > 0) {
         setInvoicingStep('snapshots')
@@ -224,7 +225,12 @@ export default function ApprovedPanel({
         setSelectedClaimIds(new Set())
         router.refresh()
       }
-    })
+    }, () => {
+      // The request may have reached the server before the connection
+      // dropped — don't invite a second run that could invoice twice.
+      setInvoicingStep(null)
+      setError('Lost connection while marking as invoiced. Refresh the page and check whether these items moved to Invoice History before trying again.')
+    }))
   }
 
   const total = lots.length + extraJobs.length + progressClaims.length

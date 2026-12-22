@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import {
@@ -188,7 +189,7 @@ export default function BulkSitePlanUpload({ stageId, siteId }: Props) {
     // nothing actionable at all.
     const preSkipped: BulkSkip[] = pending.flatMap(skipReasonsFor)
 
-    startImporting(async () => {
+    startImporting(() => runSafely(async () => {
       const total: BulkImportResult = { lotsMatched: [], lotsCreated: [], plansAttached: 0, homeDesignsUpdated: 0, skipped: [...preSkipped] }
       setImportProgress({ done: 0, total: toImport.length })
 
@@ -230,7 +231,7 @@ export default function BulkSitePlanUpload({ stageId, siteId }: Props) {
       // Pick up newly created lots for the manual pickers.
       setLots(await getLotsForBulkMatch(stageId))
       router.refresh()
-    })
+    }))
   }
 
   return (

@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { EXTRA_JOB_STATUS_CONFIG, siteColour, formatDate, DELAYED_BADGE_CLASS, delayedBadgeLabel } from '@/lib/lotStatus'
@@ -32,7 +33,7 @@ export default function ExtraJobsList({ jobs: initialJobs, canManage }: { jobs: 
   function handleComplete(job: ExtraJobItem) {
     setError(null)
     setJobs((prev) => prev.filter((j) => j.id !== job.id))
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const result = await markExtraJobComplete(job.id, job.siteId, job.stageId)
       if (result?.error) {
         setError(result.error)
@@ -40,7 +41,12 @@ export default function ExtraJobsList({ jobs: initialJobs, canManage }: { jobs: 
           [...prev, job].sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''))
         )
       }
-    })
+    }, (message) => {
+      setError(message)
+      setJobs((prev) =>
+        [...prev, job].sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''))
+      )
+    }))
   }
 
   return (

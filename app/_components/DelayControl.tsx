@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { DELAYED_BADGE_CLASS, delayedBadgeLabel } from '@/lib/lotStatus'
 import type { ActionState } from '@/types/actions'
@@ -19,8 +20,8 @@ export default function DelayControl({
   delayed, delayReason, expectedCompletionDate, canManage, promptLabel, setAction, clearAction, hiddenFields,
 }: Props) {
   const [marking, setMarking] = useState(false)
-  const [setState, setFormAction, setPending] = useActionState<ActionState, FormData>(setAction, null)
-  const [clearState, clearFormAction, clearPending] = useActionState<ActionState, FormData>(clearAction, null)
+  const [setState, setFormAction, setPending] = useActionState<ActionState, FormData>(safeFormAction(setAction), null)
+  const [clearState, clearFormAction, clearPending] = useActionState<ActionState, FormData>(safeFormAction(clearAction), null)
 
   if (delayed) {
     return (

@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useEffect, useState } from 'react'
 import { createVehicle, updateVehicle, deleteVehicle } from './actions'
 
@@ -687,7 +688,7 @@ function VehicleFields({ v }: { v?: Vehicle }) {
 // ── Add form ──────────────────────────────────────────────────────────────────
 
 function AddForm({ onSuccess }: { onSuccess: () => void }) {
-  const [state, action, pending] = useActionState<ActionState, FormData>(createVehicle, null)
+  const [state, action, pending] = useActionState<ActionState, FormData>(safeFormAction(createVehicle), null)
 
   useEffect(() => {
     if (state?.success) onSuccess()
@@ -716,8 +717,8 @@ function AddForm({ onSuccess }: { onSuccess: () => void }) {
 // ── Edit form ─────────────────────────────────────────────────────────────────
 
 function EditForm({ vehicle, onSuccess }: { vehicle: Vehicle; onSuccess: () => void }) {
-  const [updateState, updateAction, updatePending] = useActionState<ActionState, FormData>(updateVehicle, null)
-  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(deleteVehicle, null)
+  const [updateState, updateAction, updatePending] = useActionState<ActionState, FormData>(safeFormAction(updateVehicle), null)
+  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(safeFormAction(deleteVehicle), null)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {

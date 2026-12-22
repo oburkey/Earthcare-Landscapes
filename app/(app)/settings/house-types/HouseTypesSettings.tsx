@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { Fragment, useActionState, useEffect, useState } from 'react'
 import { createHouseType, updateHouseType, deleteHouseType } from './actions'
 import type { MutationState } from '@/types/actions'
@@ -75,7 +76,7 @@ function HouseTypeFields({ h }: { h?: HouseTypeRow }) {
 }
 
 function AddForm({ onSuccess }: { onSuccess: () => void }) {
-  const [state, action, pending] = useActionState<MutationState, FormData>(createHouseType, null)
+  const [state, action, pending] = useActionState<MutationState, FormData>(safeFormAction(createHouseType), null)
 
   useEffect(() => {
     if (state && !state.error) onSuccess()
@@ -102,8 +103,8 @@ function AddForm({ onSuccess }: { onSuccess: () => void }) {
 }
 
 function EditRow({ h, onDone }: { h: HouseTypeRow; onDone: () => void }) {
-  const [updateState, updateAction, updatePending] = useActionState<MutationState, FormData>(updateHouseType, null)
-  const [deleteState, deleteAction, deletePending] = useActionState<MutationState, FormData>(deleteHouseType, null)
+  const [updateState, updateAction, updatePending] = useActionState<MutationState, FormData>(safeFormAction(updateHouseType), null)
+  const [deleteState, deleteAction, deletePending] = useActionState<MutationState, FormData>(safeFormAction(deleteHouseType), null)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {

@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { updateSiteStockItem, addSiteStockItem } from './stock-actions'
 import { STOCK_GROUPS, type StockGroup } from './stock-constants'
@@ -55,11 +56,11 @@ function StockItemCard({ siteId, item, canEdit }: {
 }) {
   const [editing, setEditing] = useState(false)
   const [state, formAction, pending] = useActionState<ActionState, FormData>(
-    async (prev, formData) => {
+    safeFormAction(async (prev, formData) => {
       const result = await updateSiteStockItem(prev, formData)
       if (!result) setEditing(false)
       return result
-    },
+    }),
     null
   )
 
@@ -118,11 +119,11 @@ function AddMaterialControl({ siteId, options }: {
 }) {
   const [open, setOpen] = useState(false)
   const [state, formAction, pending] = useActionState<ActionState, FormData>(
-    async (prev, formData) => {
+    safeFormAction(async (prev, formData) => {
       const result = await addSiteStockItem(prev, formData)
       if (!result) setOpen(false)
       return result
-    },
+    }),
     null
   )
 

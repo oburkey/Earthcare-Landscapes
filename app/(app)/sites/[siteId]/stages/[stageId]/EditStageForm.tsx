@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { updateStage, deleteStage } from './actions'
 import type { ActionState, EditState } from '@/types/actions'
@@ -17,8 +18,8 @@ export default function EditStageForm({ siteId, stageId, name, isAdmin, isContra
   const [open, setOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [contractPricing, setContractPricing] = useState(isContractPricing)
-  const [state, action, pending] = useActionState<EditState, FormData>(updateStage, null)
-  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(deleteStage, null)
+  const [state, action, pending] = useActionState<EditState, FormData>(safeFormAction(updateStage), null)
+  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(safeFormAction(deleteStage), null)
 
   if (!open || state?.success) {
     return (

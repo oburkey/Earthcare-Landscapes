@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely, safeFormAction } from '@/lib/safeAction'
 import { useState, useActionState, useTransition } from 'react'
 import { addSubcontractorCost, updateSubcontractorCost, deleteSubcontractorCost } from './subcontractor-actions'
 import type { ActionState } from '@/types/actions'
@@ -37,7 +38,7 @@ function CostForm({
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>
   onCancel: () => void
 }) {
-  const [state, formAction, pending] = useActionState<ActionState, FormData>(action, null)
+  const [state, formAction, pending] = useActionState<ActionState, FormData>(safeFormAction(action), null)
   const [trade, setTrade] = useState<string>(initial?.trade ?? 'Paving')
 
   return (
@@ -161,11 +162,14 @@ export default function SubcontractorCosts({
     fd.set('lot_id', lotId)
     fd.set('site_id', siteId)
     fd.set('stage_id', stageId)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const result = await deleteSubcontractorCost(null, fd)
       if (result?.error) setDeleteError(result.error)
       setDeleting(null)
-    })
+    }, (message) => {
+      setDeleteError(message)
+      setDeleting(null)
+    }))
   }
 
   return (

@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { Fragment, useState, useTransition } from 'react'
 import { createTemplate, deleteTemplate, saveTemplate } from './actions'
 import {
@@ -138,7 +139,7 @@ export default function QuoteTemplatesSettings({ templates: initialTemplates }: 
     fd.set('name', newName.trim())
     fd.set('description', newDescription.trim())
 
-    startCreating(async () => {
+    startCreating(() => runSafely(async () => {
       const result = await createTemplate(fd)
       if ('error' in result) { setCreateError(result.error); return }
 
@@ -155,7 +156,7 @@ export default function QuoteTemplatesSettings({ templates: initialTemplates }: 
       setEditName(created.name)
       setEditDescription(created.description ?? '')
       setEditSections([emptySection(0)])
-    })
+    }, setCreateError))
   }
 
   function handleSave(templateId: string) {
@@ -168,7 +169,7 @@ export default function QuoteTemplatesSettings({ templates: initialTemplates }: 
     fd.set('description', editDescription.trim())
     fd.set('sections', JSON.stringify(editSections))
 
-    startSaving(async () => {
+    startSaving(() => runSafely(async () => {
       const result = await saveTemplate(fd)
       if (result?.error) { setSaveError(result.error); return }
       setTemplates((prev) => prev.map((t) =>
@@ -176,7 +177,7 @@ export default function QuoteTemplatesSettings({ templates: initialTemplates }: 
           ? { ...t, name: editName.trim(), description: editDescription.trim() || null, sections: editSections }
           : t
       ))
-    })
+    }, setSaveError))
   }
 
   function handleDelete(templateId: string) {
@@ -184,13 +185,13 @@ export default function QuoteTemplatesSettings({ templates: initialTemplates }: 
     setDeletePending(templateId)
     const fd = new FormData()
     fd.set('id', templateId)
-    startDeleting(async () => {
+    startDeleting(() => runSafely(async () => {
       const result = await deleteTemplate(fd)
       setDeletePending(null)
       if (result?.error) { alert(result.error); return }
       setTemplates((prev) => prev.filter((t) => t.id !== templateId))
       if (expandedId === templateId) setExpandedId(null)
-    })
+    }))
   }
 
   // Fixed row between included and optional sections — same as the quote

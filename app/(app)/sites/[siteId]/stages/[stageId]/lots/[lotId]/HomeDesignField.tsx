@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useState, useTransition } from 'react'
 import { updateLotHomeDesign } from './actions'
 
@@ -22,7 +23,7 @@ export default function HomeDesignField({ lotId, siteId, stageId, homeDesign, ca
     const trimmed = value.trim()
     if (trimmed === (homeDesign ?? '')) return
     setError(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const fd = new FormData()
       fd.set('lot_id', lotId)
       fd.set('site_id', siteId)
@@ -30,7 +31,7 @@ export default function HomeDesignField({ lotId, siteId, stageId, homeDesign, ca
       fd.set('home_design', trimmed)
       const result = await updateLotHomeDesign(null, fd)
       if (result?.error) setError(result.error)
-    })
+    }, setError)) // failed call: the typed value stays; blurring again retries
   }
 
   if (!canEdit) {

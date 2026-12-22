@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { updateSite, deleteSite } from './actions'
 import type { ActionState, EditState } from '@/types/actions'
@@ -16,8 +17,8 @@ interface Props {
 export default function EditSiteForm({ siteId, name, address, clientContact, hasClientExtras, isAdmin }: Props) {
   const [open, setOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [state, action, pending] = useActionState<EditState, FormData>(updateSite, null)
-  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(deleteSite, null)
+  const [state, action, pending] = useActionState<EditState, FormData>(safeFormAction(updateSite), null)
+  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(safeFormAction(deleteSite), null)
 
   if (!open || state?.success) {
     return (

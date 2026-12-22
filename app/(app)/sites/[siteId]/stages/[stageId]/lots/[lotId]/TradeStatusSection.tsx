@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { updateTradeStatus } from './actions'
 import { TRADE_OPTIONS } from '@/lib/lotStatus'
@@ -29,7 +30,7 @@ export default function TradeStatusSection({
   tradesCompleted, readyForLandscaping, blockingNotes,
   updatedByName, updatedAt,
 }: Props) {
-  const [state, action, pending] = useActionState<ActionState, FormData>(updateTradeStatus, null)
+  const [state, action, pending] = useActionState<ActionState, FormData>(safeFormAction(updateTradeStatus), null)
   const [ready, setReady] = useState(readyForLandscaping)
   const [trades, setTrades] = useState<string[]>(tradesCompleted)
   const [notes, setNotes] = useState(blockingNotes ?? '')

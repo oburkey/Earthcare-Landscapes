@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { createConversionLink, updateConversionLink, deleteConversionLink } from './settings-actions'
 import { MATERIAL_UNITS } from './order-constants'
@@ -18,7 +19,7 @@ function LinkForm({
   topSlot?: React.ReactNode
   materialTypes: MaterialTypeOption[]
 }) {
-  const [state, formAction, pending] = useActionState<ActionState, FormData>(action, null)
+  const [state, formAction, pending] = useActionState<ActionState, FormData>(safeFormAction(action), null)
 
   return (
     <form action={formAction} className="space-y-2">

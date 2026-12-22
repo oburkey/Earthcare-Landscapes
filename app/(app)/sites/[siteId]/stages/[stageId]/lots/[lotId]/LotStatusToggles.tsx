@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toggleLotFlag } from './actions'
@@ -53,7 +54,7 @@ export default function LotStatusToggles({
     set(next)
     setError(null)
     if (flag === 'approved_for_invoicing' && next) setPendingReview(false)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const fd = new FormData()
       fd.set('lot_id',   lotId)
       fd.set('site_id',  siteId)
@@ -69,7 +70,12 @@ export default function LotStatusToggles({
       } else if (refresh) {
         router.refresh()
       }
-    })
+    }, (message) => {
+      // The call itself failed (no signal etc.) — put the toggle back.
+      set(current)
+      if (flag === 'approved_for_invoicing' && next) setPendingReview(prevPendingReview)
+      setError(message)
+    }))
   }
 
   const pill = (on: boolean) =>

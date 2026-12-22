@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState } from 'react'
 import Link from 'next/link'
 import { createExtraJob } from './actions'
@@ -13,7 +14,7 @@ interface Props {
 
 export default function ExtraJobForm({ stageId, siteId }: Props) {
   const [state, action, pending] = useActionState<ActionState, FormData>(
-    createExtraJob,
+    safeFormAction(createExtraJob),
     null
   )
 

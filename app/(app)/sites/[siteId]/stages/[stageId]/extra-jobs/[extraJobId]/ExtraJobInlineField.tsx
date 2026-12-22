@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useRef, useState, useTransition } from 'react'
 import { updateExtraJobText } from './actions'
 import { useSyncedState } from '@/lib/useSyncedState'
@@ -53,7 +54,7 @@ export default function ExtraJobInlineField({
     const next = draft.trim()
     if (next === value.trim()) { setEditing(false); setError(null); return }
     if (field === 'title' && !next) { setError('Title is required.'); return }
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const result = await updateExtraJobText(extraJobId, siteId, stageId, field, next)
       if (result?.error) {
         setError(result.error)
@@ -62,7 +63,7 @@ export default function ExtraJobInlineField({
       setValue(next)
       setError(null)
       setEditing(false)
-    })
+    }, setError))
   }
 
   if (!editing) {

@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState, useMemo } from 'react'
 import { createContact, updateContact, deleteContact } from './actions'
 import type { Contact } from '@/types/database'
@@ -237,7 +238,7 @@ function ContactForm({
   onSuccess: () => void
 }) {
   const action = mode === 'add' ? createContact : updateContact
-  const [state, formAction, pending] = useActionState<ActionState, FormData>(action, null)
+  const [state, formAction, pending] = useActionState<ActionState, FormData>(safeFormAction(action), null)
 
   if (state?.success) {
     onSuccess()
@@ -339,7 +340,7 @@ function ContactForm({
 
 function EditContactForm({ contact, onSuccess }: { contact: Contact; onSuccess: () => void }) {
   const [showEdit, setShowEdit] = useState(false)
-  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(deleteContact, null)
+  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(safeFormAction(deleteContact), null)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   if (deleteState?.success) {

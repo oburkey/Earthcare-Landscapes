@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useOptimistic, useState, useTransition } from 'react'
 import type { ActionState } from '@/types/actions'
 
@@ -24,14 +25,14 @@ export default function InlineCheckbox({ checked, disabled, action, hiddenFields
     if (disabled || isPending) return
     const next = !optimisticChecked
     setError(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       setOptimisticChecked(next)
       const fd = new FormData()
       for (const [k, v] of Object.entries(hiddenFields)) fd.set(k, v)
       fd.set('completed', String(next))
       const result = await action(null, fd)
       if (result?.error) setError(result.error)
-    })
+    }, setError)) // useOptimistic reverts the tick when the transition ends
   }
 
   return (

@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useState, useTransition } from 'react'
 import { toggleExtraJobPendingReview, toggleExtraJobApprovedForInvoicing } from '@/app/(app)/invoices/actions'
 import { useSyncedState } from '@/lib/useSyncedState'
@@ -38,7 +39,7 @@ export default function ExtraJobInvoicingToggles({
     set(next)
     setError(null)
     if (flag === 'approved_for_invoicing' && next) setPendingReview(false)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const fd = new FormData()
       fd.set('extra_job_id', extraJobId)
       fd.set('site_id',      siteId)
@@ -53,7 +54,12 @@ export default function ExtraJobInvoicingToggles({
         if (flag === 'approved_for_invoicing' && next) setPendingReview(prevPendingReview)
         setError(result.error)
       }
-    })
+    }, (message) => {
+      // The call itself failed (no signal etc.) — put the toggle back.
+      set(current)
+      if (flag === 'approved_for_invoicing' && next) setPendingReview(prevPendingReview)
+      setError(message)
+    }))
   }
 
   return (

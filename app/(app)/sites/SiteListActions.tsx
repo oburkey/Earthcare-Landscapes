@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { PrefetchLink } from '@/app/_components/PrefetchLink'
@@ -29,7 +30,7 @@ export default function SiteListActions({ activeSites, completedSites, isAdmin }
 
   function handleComplete(siteId: string) {
     setActionError(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const fd = new FormData()
       fd.set('site_id', siteId)
       const result = await setSiteComplete(null, fd)
@@ -39,12 +40,12 @@ export default function SiteListActions({ activeSites, completedSites, isAdmin }
         setConfirmId(null)
         router.refresh()
       }
-    })
+    }, setActionError))
   }
 
   function handleActivate(siteId: string) {
     setActionError(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const fd = new FormData()
       fd.set('site_id', siteId)
       const result = await setSiteActive(null, fd)
@@ -53,7 +54,7 @@ export default function SiteListActions({ activeSites, completedSites, isAdmin }
       } else {
         router.refresh()
       }
-    })
+    }, setActionError))
   }
 
   if (activeSites.length === 0 && completedSites.length === 0) {

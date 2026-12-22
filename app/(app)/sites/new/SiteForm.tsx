@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState } from 'react'
 import Link from 'next/link'
 import { createSite } from './actions'
@@ -8,7 +9,7 @@ type ActionState = { error: string } | null
 
 export default function SiteForm() {
   const [state, action, pending] = useActionState<ActionState, FormData>(
-    createSite,
+    safeFormAction(createSite),
     null
   )
 

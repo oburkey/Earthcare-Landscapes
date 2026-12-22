@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useMemo, useState, useTransition } from 'react'
 import { saveExtraJobLineItems } from './pricing-actions'
 import type { ExtraJobLine as ExistingLine, ExtraJobSection as ExistingSection } from '@/lib/extraJobLines'
@@ -206,7 +207,7 @@ export default function ExtraJobLineItems({
       })),
     }))))
 
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const result = await saveExtraJobLineItems(null, fd)
       if (result.error) {
         setError(result.error)
@@ -217,7 +218,7 @@ export default function ExtraJobLineItems({
       if (result.sections) setSections(sectionsFromExisting(result.sections))
       setLinesUpdatedAt(result.linesUpdatedAt ?? null)
       setSaved(true)
-    })
+    }, setError))
   }
 
   const chip = 'rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-fg-muted hover:bg-surface-raised transition-colors'

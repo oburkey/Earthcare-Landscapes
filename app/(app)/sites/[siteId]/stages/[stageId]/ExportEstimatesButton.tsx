@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useState, useTransition } from 'react'
 import { getStageEstimatesExport } from './export-estimates-actions'
 import { downloadStageEstimatesXlsx } from './xlsxExport'
@@ -14,7 +15,7 @@ export default function ExportEstimatesButton({ stageId }: Props) {
 
   function handleExport() {
     setError(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const result = await getStageEstimatesExport(stageId)
       if (result.error || !result.data) {
         setError(result.error ?? 'Failed to export estimates.')
@@ -25,7 +26,7 @@ export default function ExportEstimatesButton({ stageId }: Props) {
       } catch {
         setError('Failed to generate the Excel file.')
       }
-    })
+    }, setError))
   }
 
   return (

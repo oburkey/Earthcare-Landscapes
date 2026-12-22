@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import {
   createOrder, deleteOrder, submitOrder, holdOrder, reactivateOrder, markOrderDelivered,
@@ -95,12 +96,12 @@ function NewOrderForm({ sites, suppliers, conversionSettings, conversionLinks, o
 }) {
   const [items, setItems] = useState<OrderItemPayload[]>([emptyItem(conversionSettings)])
   const [state, formAction, pending] = useActionState<ActionState, FormData>(
-    async (prev, formData) => {
+    safeFormAction(async (prev, formData) => {
       formData.set('items', JSON.stringify(items))
       const result = await createOrder(prev, formData)
       if (!result) onDone()
       return result
-    },
+    }),
     null
   )
 
@@ -442,14 +443,14 @@ function DeliverForm({ orderId, onDone, onStockWarning }: {
 }) {
   const [updateStock, setUpdateStock] = useState(true)
   const [state, formAction, pending] = useActionState<MutationState, FormData>(
-    async (prev, formData) => {
+    safeFormAction(async (prev, formData) => {
       const result = await markOrderDelivered(prev, formData)
       if (!result?.error) {
         if (result?.success) onStockWarning(result.success)
         onDone()
       }
       return result
-    },
+    }),
     null
   )
 
@@ -507,7 +508,7 @@ function StatusButton({ action, orderId, label, className }: {
   action: (prev: ActionState, formData: FormData) => Promise<ActionState>
   orderId: string; label: string; className: string
 }) {
-  const [state, formAction, pending] = useActionState<ActionState, FormData>(action, null)
+  const [state, formAction, pending] = useActionState<ActionState, FormData>(safeFormAction(action), null)
   return (
     <div>
       <form action={formAction}>
@@ -524,7 +525,7 @@ function StatusButton({ action, orderId, label, className }: {
 // ── Attachments ───────────────────────────────────────────────────────────────
 
 function AttachmentUpload({ orderId }: { orderId: string }) {
-  const [state, formAction, pending] = useActionState<ActionState, FormData>(uploadOrderAttachment, null)
+  const [state, formAction, pending] = useActionState<ActionState, FormData>(safeFormAction(uploadOrderAttachment), null)
   return (
     <form action={formAction} className="flex flex-wrap items-center gap-2">
       <input type="hidden" name="order_id" value={orderId} />
@@ -555,7 +556,7 @@ function AttachmentUpload({ orderId }: { orderId: string }) {
 
 function DeleteOrderControl({ orderId }: { orderId: string }) {
   const [confirming, setConfirming] = useState(false)
-  const [state, formAction, pending] = useActionState<ActionState, FormData>(deleteOrder, null)
+  const [state, formAction, pending] = useActionState<ActionState, FormData>(safeFormAction(deleteOrder), null)
 
   if (!confirming) {
     return (

@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useState, useActionState } from 'react'
 import { createExtraJob } from '@/app/(app)/sites/[siteId]/stages/[stageId]/extra-jobs/new/actions'
 import { EXTRA_JOB_STATUS_OPTIONS } from '@/lib/lotStatus'
@@ -13,7 +14,7 @@ export default function QuickAddExtraJobModal({ sites }: { sites: Site[] }) {
   const [open, setOpen]               = useState(false)
   const [selectedSiteId, setSiteId]   = useState('')
   const [selectedStageId, setStageId] = useState('')
-  const [state, action, pending]      = useActionState<ActionState, FormData>(createExtraJob, null)
+  const [state, action, pending]      = useActionState<ActionState, FormData>(safeFormAction(createExtraJob), null)
 
   const selectedSite = sites.find((s) => s.id === selectedSiteId)
   const stages       = selectedSite?.stages ?? []

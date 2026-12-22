@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { compressImage } from '@/lib/compressImage'
@@ -43,7 +44,7 @@ export default function PlanPhotoUpload({ action, hiddenFields, hasPlan }: Props
 
     formData.set('photo', compressed, compressed.name)
 
-    startUpload(async () => {
+    startUpload(() => runSafely(async () => {
       const result = await action(formData)
       if (result?.error) {
         setError(result.error)
@@ -51,7 +52,7 @@ export default function PlanPhotoUpload({ action, hiddenFields, hasPlan }: Props
         formRef.current?.reset()
         router.refresh()
       }
-    })
+    }, setError))
   }
 
   return (

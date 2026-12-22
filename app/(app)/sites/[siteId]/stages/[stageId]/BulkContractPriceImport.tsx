@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { previewBulkContractPrices, bulkUpdateContractPrices } from './actions'
@@ -38,22 +39,22 @@ export default function BulkContractPriceImport({ stageId, siteId, onDone }: Pro
   }
 
   function handlePreview() {
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const r = await previewBulkContractPrices(stageId, text)
       setPreview(r.rows)
       setStageDefault(r.stageDefault)
       setPreviewError(r.error ?? null)
       setResult(null)
-    })
+    }, setPreviewError))
   }
 
   function handleConfirm() {
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const r = await bulkUpdateContractPrices(stageId, siteId, text)
       setResult(r)
       setPreview(null)
       if (r.updated > 0) router.refresh()
-    })
+    }))
   }
 
   // A lot with no price of its own uses the stage default — show which.

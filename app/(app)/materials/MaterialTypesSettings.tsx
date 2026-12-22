@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely, safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState, useTransition } from 'react'
 import {
   createMaterialType, updateMaterialType, toggleMaterialTypeActive,
@@ -23,7 +24,7 @@ function MaterialTypeRowItem({ item, isFirst, isLast }: {
   item: MaterialTypeRow; isFirst: boolean; isLast: boolean
 }) {
   const [editing, setEditing] = useState(false)
-  const [editState, editAction, editPending] = useActionState(updateMaterialType, null)
+  const [editState, editAction, editPending] = useActionState(safeFormAction(updateMaterialType), null)
   const [, startToggle] = useTransition()
   const [, startMove] = useTransition()
 
@@ -81,7 +82,7 @@ function MaterialTypeRowItem({ item, isFirst, isLast }: {
             <input type="hidden" name="stock_group" value={item.stockGroup} />
             <button
               type="submit" disabled={isFirst}
-              onClick={(e) => { e.preventDefault(); startMove(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveMaterialTypeUp(fd) }) }}
+              onClick={(e) => { e.preventDefault(); startMove(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveMaterialTypeUp(fd) })) }}
               className="flex items-center justify-center w-8 h-8 sm:w-5 sm:h-5 rounded text-fg-muted hover:text-fg-muted disabled:opacity-20"
             >
               <svg className="h-4 w-4 sm:h-3 sm:w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
@@ -94,7 +95,7 @@ function MaterialTypeRowItem({ item, isFirst, isLast }: {
             <input type="hidden" name="stock_group" value={item.stockGroup} />
             <button
               type="submit" disabled={isLast}
-              onClick={(e) => { e.preventDefault(); startMove(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveMaterialTypeDown(fd) }) }}
+              onClick={(e) => { e.preventDefault(); startMove(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveMaterialTypeDown(fd) })) }}
               className="flex items-center justify-center w-8 h-8 sm:w-5 sm:h-5 rounded text-fg-muted hover:text-fg-muted disabled:opacity-20"
             >
               <svg className="h-4 w-4 sm:h-3 sm:w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
@@ -125,7 +126,7 @@ function MaterialTypeRowItem({ item, isFirst, isLast }: {
             <input type="hidden" name="is_active" value={String(item.isActive)} />
             <button
               type="submit"
-              onClick={(e) => { e.preventDefault(); startToggle(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleMaterialTypeActive(fd) }) }}
+              onClick={(e) => { e.preventDefault(); startToggle(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleMaterialTypeActive(fd) })) }}
               className={`rounded px-2 py-1 text-xs font-medium ${item.isActive ? 'text-fg-muted hover:bg-surface-raised' : 'text-accent-fg hover:bg-accent-dim'}`}
             >
               {item.isActive ? 'Disable' : 'Enable'}
@@ -148,7 +149,7 @@ function MaterialTypeRowItem({ item, isFirst, isLast }: {
             <input type="hidden" name="is_active" value={String(item.isActive)} />
             <button
               type="submit"
-              onClick={(e) => { e.preventDefault(); startToggle(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleMaterialTypeActive(fd) }) }}
+              onClick={(e) => { e.preventDefault(); startToggle(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleMaterialTypeActive(fd) })) }}
               className={`rounded px-2 py-1 text-xs font-medium ${item.isActive ? 'text-fg-muted hover:bg-surface-raised' : 'text-accent-fg hover:bg-accent-dim'}`}
             >
               {item.isActive ? 'Disable' : 'Enable'}
@@ -164,7 +165,7 @@ function MaterialTypeRowItem({ item, isFirst, isLast }: {
 
 function AddMaterialTypeForm({ stockGroup }: { stockGroup: StockGroup }) {
   const [open, setOpen] = useState(false)
-  const [state, action, pending] = useActionState(createMaterialType, null)
+  const [state, action, pending] = useActionState(safeFormAction(createMaterialType), null)
 
   if (!open) {
     return (

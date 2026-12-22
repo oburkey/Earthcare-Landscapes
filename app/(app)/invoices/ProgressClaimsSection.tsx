@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely, safeFormAction } from '@/lib/safeAction'
 import { useState, useActionState, useTransition, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import {
@@ -41,7 +42,7 @@ function NewClaimForm({
   totalContractValue: number
   onCancel: () => void
 }) {
-  const [state, formAction, pending] = useActionState<ActionState, FormData>(createProgressClaim, null)
+  const [state, formAction, pending] = useActionState<ActionState, FormData>(safeFormAction(createProgressClaim), null)
   const [pctInput, setPctInput]   = useState('')
   const [amtInput, setAmtInput]   = useState('')
   const [lastChanged, setLast]    = useState<'pct' | 'amt' | null>(null)
@@ -172,7 +173,7 @@ export default function ProgressClaimsSection({
       return updated
     }))
     setError(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const fd = new FormData()
       fd.set('id', id)
       fd.set(fdField, String(next))
@@ -183,12 +184,12 @@ export default function ProgressClaimsSection({
       } else {
         router.refresh()
       }
-    })
+    }, setError))
   }
 
   function handleDelete(id: string) {
     setError(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const fd = new FormData()
       fd.set('id', id)
       const result = await deleteProgressClaim(null, fd)
@@ -198,7 +199,7 @@ export default function ProgressClaimsSection({
         setClaims((prev) => prev.filter((c) => c.id !== id))
         router.refresh()
       }
-    })
+    }, setError))
   }
 
   return (

@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useRef } from 'react'
 import { uploadLotDocument } from './actions'
 import type { ActionState } from '@/types/actions'
@@ -12,7 +13,7 @@ interface Props {
 }
 
 export default function LotDocumentUpload({ lotId, siteId, stageId }: Props) {
-  const [state, action, pending] = useActionState<ActionState, FormData>(uploadLotDocument, null)
+  const [state, action, pending] = useActionState<ActionState, FormData>(safeFormAction(uploadLotDocument), null)
   const formRef = useRef<HTMLFormElement>(null)
 
   return (

@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { saveGlobalRatios, saveSiteOverride, deleteSiteOverride } from './plant-ratios-actions'
 import type { ActionState } from '@/types/actions'
@@ -76,7 +77,7 @@ function RatioForm({
   onCancel?: () => void
   topSlot?: React.ReactNode
 }) {
-  const [state, formAction, pending] = useActionState<ActionState, FormData>(action, null)
+  const [state, formAction, pending] = useActionState<ActionState, FormData>(safeFormAction(action), null)
   const [frontSmall, setFrontSmall] = useState(defaults.frontSmall)
   const [frontLarge, setFrontLarge] = useState(defaults.frontLarge)
   const [rearSmall, setRearSmall] = useState(defaults.rearSmall)

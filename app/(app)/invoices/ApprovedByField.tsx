@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useState, useTransition } from 'react'
 import { updateExtraJobApprovedBy } from './actions'
 
@@ -20,13 +21,13 @@ export default function ApprovedByField({ extraJobId, approvedByName }: Props) {
     const trimmed = value.trim()
     if (trimmed === (approvedByName ?? '')) return
     setError(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const fd = new FormData()
       fd.set('extra_job_id', extraJobId)
       fd.set('approved_by_name', trimmed)
       const result = await updateExtraJobApprovedBy(null, fd)
       if (result?.error) setError(result.error)
-    })
+    }, setError))
   }
 
   return (

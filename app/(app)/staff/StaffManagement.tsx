@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useEffect, useState } from 'react'
 import { createStaffMember, updateStaffMember, deleteStaffMember } from './actions'
 import type { Role } from '@/types/database'
@@ -141,7 +142,7 @@ export default function StaffManagement({ staff, canManage, allowedRoles }: Prop
 }
 
 function AddForm({ allowedRoles, onSuccess }: { allowedRoles: Role[]; onSuccess: () => void }) {
-  const [state, action, pending] = useActionState<ActionState, FormData>(createStaffMember, null)
+  const [state, action, pending] = useActionState<ActionState, FormData>(safeFormAction(createStaffMember), null)
 
   useEffect(() => {
     if (state?.success) onSuccess()
@@ -266,8 +267,8 @@ function EditForm({
   allowedRoles: Role[]
   onSuccess: () => void
 }) {
-  const [updateState, updateAction, updatePending] = useActionState<ActionState, FormData>(updateStaffMember, null)
-  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(deleteStaffMember, null)
+  const [updateState, updateAction, updatePending] = useActionState<ActionState, FormData>(safeFormAction(updateStaffMember), null)
+  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(safeFormAction(deleteStaffMember), null)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {

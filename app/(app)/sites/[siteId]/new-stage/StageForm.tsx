@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState } from 'react'
 import Link from 'next/link'
 import { createStage } from './actions'
@@ -12,7 +13,7 @@ interface Props {
 
 export default function StageForm({ siteId }: Props) {
   const [state, action, pending] = useActionState<ActionState, FormData>(
-    createStage,
+    safeFormAction(createStage),
     null
   )
 

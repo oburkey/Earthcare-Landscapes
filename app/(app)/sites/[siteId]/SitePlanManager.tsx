@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely, safeFormAction } from '@/lib/safeAction'
 import { useActionState, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { compressImage } from '@/lib/compressImage'
@@ -66,7 +67,7 @@ function PlanCard({ plan, siteId, isAdmin, isLegacy }: { plan: Plan; siteId: str
   const [isPending, startTransition]  = useTransition()
 
   const [deleteState, deleteAction, deletePending] = useActionState<UploadActionState, FormData>(
-    deleteSitePlanDoc,
+    safeFormAction(deleteSitePlanDoc),
     null
   )
 
@@ -76,7 +77,7 @@ function PlanCard({ plan, siteId, isAdmin, isLegacy }: { plan: Plan; siteId: str
     fd.set('site_id', siteId)
     fd.set('doc_id',  plan.id)
     fd.set('label',   labelInput)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const result = await renameSitePlanDoc(null, fd)
       if (result?.error) {
         setRenameError(result.error)
@@ -84,7 +85,7 @@ function PlanCard({ plan, siteId, isAdmin, isLegacy }: { plan: Plan; siteId: str
         setMode('view')
         router.refresh()
       }
-    })
+    }, setRenameError))
   }
 
   const showAdminControls = isAdmin && !isLegacy
@@ -253,7 +254,7 @@ function UploadForm({ siteId }: { siteId: string }) {
 
     formData.set('photo', compressed, compressed.name)
 
-    startUpload(async () => {
+    startUpload(() => runSafely(async () => {
       const result = await uploadSitePlanDoc(null, formData)
       if (result?.error) {
         setError(result.error)
@@ -261,7 +262,7 @@ function UploadForm({ siteId }: { siteId: string }) {
         formRef.current?.reset()
         router.refresh()
       }
-    })
+    }, setError))
   }
 
   return (

@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely, safeFormAction } from '@/lib/safeAction'
 import { useActionState, useEffect, useState, useTransition } from 'react'
 import {
   addEmailRecipient, removeEmailRecipient,
@@ -18,7 +19,7 @@ const BUTTON_SECONDARY = 'rounded-lg border border-border px-4 py-2 text-sm font
 // ── Recipients ──────────────────────────────────────────────────────────────
 
 function AddRecipientForm({ list, onAdded }: { list: ListType; onAdded: () => void }) {
-  const [state, action, pending] = useActionState<MutationState, FormData>(addEmailRecipient, null)
+  const [state, action, pending] = useActionState<MutationState, FormData>(safeFormAction(addEmailRecipient), null)
 
   useEffect(() => {
     if (state && !state.error) onAdded() // remounts this form (via parent key), clearing the input
@@ -45,7 +46,7 @@ function AddRecipientForm({ list, onAdded }: { list: ListType; onAdded: () => vo
 }
 
 function RecipientRowItem({ recipient, list }: { recipient: RecipientRow; list: ListType }) {
-  const [state, action, pending] = useActionState<MutationState, FormData>(removeEmailRecipient, null)
+  const [state, action, pending] = useActionState<MutationState, FormData>(safeFormAction(removeEmailRecipient), null)
 
   return (
     <li className="flex items-center justify-between border-b border-border-subtle px-4 py-3 last:border-b-0">
@@ -100,11 +101,11 @@ function PreviewButton({
   function toggle() {
     if (html) { setHtml(null); return }
     setError(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const result = await fetchPreview()
       if (result.error) setError(result.error)
       else setHtml(result.html ?? null)
-    })
+    }, setError))
   }
 
   return (
@@ -135,9 +136,9 @@ function SendTestButton({
   const [pending, startTransition] = useTransition()
 
   function handleClick() {
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       setState(await sendTest())
-    })
+    }))
   }
 
   return (

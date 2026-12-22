@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { compressImage } from '@/lib/compressImage'
@@ -101,7 +102,7 @@ export default function PhotoUpload({ action, hiddenFields = {}, queueTarget, mo
     }
     setCompressing(false)
 
-    startUpload(async () => {
+    startUpload(() => runSafely(async () => {
       const errors: string[] = []
 
       for (let i = 0; i < compressedFiles.length; i++) {
@@ -130,7 +131,7 @@ export default function PhotoUpload({ action, hiddenFields = {}, queueTarget, mo
         router.refresh()
         onUploaded?.()
       }
-    })
+    }, setError))
   }
 
   return (

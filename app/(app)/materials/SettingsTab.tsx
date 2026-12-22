@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { createConversionSetting, updateConversionSetting, deleteConversionSetting } from './settings-actions'
 import PlantRatiosSettings, { type RatioRow, type SiteOption as PlantRatioSiteOption } from './PlantRatiosSettings'
@@ -38,7 +39,7 @@ function ConversionForm({
   onCancel?: () => void
   idField?: string
 }) {
-  const [state, formAction, pending] = useActionState<ActionState, FormData>(action, null)
+  const [state, formAction, pending] = useActionState<ActionState, FormData>(safeFormAction(action), null)
 
   return (
     <form action={formAction} className="space-y-3">

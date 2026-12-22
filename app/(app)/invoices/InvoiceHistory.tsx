@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely, safeFormAction } from '@/lib/safeAction'
 import { useState, useTransition } from 'react'
 import { useActionState } from 'react'
 import {
@@ -54,7 +55,7 @@ function confirmMessage(run: InvoiceRun): string {
 
 function DeleteRunButton({ run }: { run: InvoiceRun }) {
   const [confirming, setConfirming] = useState(false)
-  const [state, action, pending] = useActionState(deleteInvoiceRun, null)
+  const [state, action, pending] = useActionState(safeFormAction(deleteInvoiceRun), null)
 
   if (!confirming) {
     return (
@@ -119,7 +120,7 @@ function DownloadSnapshotButton({
   function handleClick() {
     setError(null)
     setNote(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       if (snapshotPath) {
         const result = await getInvoiceSnapshotDataUrl(snapshotPath)
         if (result.error || !result.dataUrl) {
@@ -139,7 +140,7 @@ function DownloadSnapshotButton({
       }
       downloadBlob(result.blob, result.filename)
       setNote('Historical PDF not available — showing current data')
-    })
+    }, setError))
   }
 
   return (

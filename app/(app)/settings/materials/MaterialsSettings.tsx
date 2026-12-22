@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely, safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState, useTransition } from 'react'
 import {
   createSection, updateSectionName,
@@ -40,7 +41,7 @@ function ItemRow({ item, sectionId, isFirst, isLast }: {
   isLast: boolean
 }) {
   const [editing, setEditing] = useState(false)
-  const [editState, editAction, editPending] = useActionState(updateItem, null)
+  const [editState, editAction, editPending] = useActionState(safeFormAction(updateItem), null)
   const [, startToggle] = useTransition()
   const [, startMove] = useTransition()
 
@@ -115,7 +116,7 @@ function ItemRow({ item, sectionId, isFirst, isLast }: {
             <button
               type="submit"
               disabled={isFirst}
-              onClick={(e) => { e.preventDefault(); startMove(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveItemUp(fd) }) }}
+              onClick={(e) => { e.preventDefault(); startMove(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveItemUp(fd) })) }}
               className="flex items-center justify-center w-8 h-8 sm:w-5 sm:h-5 rounded text-fg-muted hover:text-fg-muted disabled:opacity-20"
             >
               <svg className="h-4 w-4 sm:h-3 sm:w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
@@ -129,7 +130,7 @@ function ItemRow({ item, sectionId, isFirst, isLast }: {
             <button
               type="submit"
               disabled={isLast}
-              onClick={(e) => { e.preventDefault(); startMove(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveItemDown(fd) }) }}
+              onClick={(e) => { e.preventDefault(); startMove(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveItemDown(fd) })) }}
               className="flex items-center justify-center w-8 h-8 sm:w-5 sm:h-5 rounded text-fg-muted hover:text-fg-muted disabled:opacity-20"
             >
               <svg className="h-4 w-4 sm:h-3 sm:w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
@@ -174,7 +175,7 @@ function ItemRow({ item, sectionId, isFirst, isLast }: {
             <input type="hidden" name="is_active" value={String(item.is_active)} />
             <button
               type="submit"
-              onClick={(e) => { e.preventDefault(); startToggle(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleItemActive(fd) }) }}
+              onClick={(e) => { e.preventDefault(); startToggle(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleItemActive(fd) })) }}
               className={`rounded px-2 py-1 text-xs font-medium ${item.is_active ? 'text-fg-muted hover:bg-surface-raised' : 'text-accent-fg hover:bg-accent-dim'}`}
             >
               {item.is_active ? 'Disable' : 'Enable'}
@@ -204,7 +205,7 @@ function ItemRow({ item, sectionId, isFirst, isLast }: {
             <input type="hidden" name="is_active" value={String(item.is_active)} />
             <button
               type="submit"
-              onClick={(e) => { e.preventDefault(); startToggle(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleItemActive(fd) }) }}
+              onClick={(e) => { e.preventDefault(); startToggle(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleItemActive(fd) })) }}
               className={`rounded px-2 py-1 text-xs font-medium ${item.is_active ? 'text-fg-muted hover:bg-surface-raised' : 'text-accent-fg hover:bg-accent-dim'}`}
             >
               {item.is_active ? 'Disable' : 'Enable'}
@@ -220,7 +221,7 @@ function ItemRow({ item, sectionId, isFirst, isLast }: {
 
 function AddItemForm({ sectionId }: { sectionId: string }) {
   const [open, setOpen] = useState(false)
-  const [state, action, pending] = useActionState(createItem, null)
+  const [state, action, pending] = useActionState(safeFormAction(createItem), null)
 
   if (!open) {
     return (
@@ -297,7 +298,7 @@ function SectionCard({ section, isFirst, isLast }: {
   isLast: boolean
 }) {
   const [editingName, setEditingName] = useState(false)
-  const [nameState, nameAction, namePending] = useActionState(updateSectionName, null)
+  const [nameState, nameAction, namePending] = useActionState(safeFormAction(updateSectionName), null)
   const [, startToggle]       = useTransition()
   const [, startAdminToggle]  = useTransition()
   const [, startMove]         = useTransition()
@@ -313,7 +314,7 @@ function SectionCard({ section, isFirst, isLast }: {
             <button
               type="submit"
               disabled={isFirst}
-              onClick={(e) => { e.preventDefault(); startMove(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveSectionUp(fd) }) }}
+              onClick={(e) => { e.preventDefault(); startMove(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveSectionUp(fd) })) }}
               className="flex items-center justify-center w-6 h-6 rounded text-fg-muted hover:text-fg-muted disabled:opacity-20"
             >
               <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
@@ -326,7 +327,7 @@ function SectionCard({ section, isFirst, isLast }: {
             <button
               type="submit"
               disabled={isLast}
-              onClick={(e) => { e.preventDefault(); startMove(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveSectionDown(fd) }) }}
+              onClick={(e) => { e.preventDefault(); startMove(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await moveSectionDown(fd) })) }}
               className="flex items-center justify-center w-6 h-6 rounded text-fg-muted hover:text-fg-muted disabled:opacity-20"
             >
               <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
@@ -374,7 +375,7 @@ function SectionCard({ section, isFirst, isLast }: {
           <input type="hidden" name="admin_only"   value={String(section.admin_only)} />
           <button
             type="submit"
-            onClick={(e) => { e.preventDefault(); startAdminToggle(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleSectionAdminOnly(fd) }) }}
+            onClick={(e) => { e.preventDefault(); startAdminToggle(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleSectionAdminOnly(fd) })) }}
             className="rounded px-2.5 py-1 text-xs font-medium text-fg-muted hover:bg-skeleton"
           >
             {section.admin_only ? 'Make public' : 'Admin only'}
@@ -387,7 +388,7 @@ function SectionCard({ section, isFirst, isLast }: {
           <input type="hidden" name="is_active"  value={String(section.is_active)} />
           <button
             type="submit"
-            onClick={(e) => { e.preventDefault(); startToggle(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleSectionActive(fd) }) }}
+            onClick={(e) => { e.preventDefault(); startToggle(() => runSafely(async () => { const fd = new FormData(e.currentTarget.closest('form')!); await toggleSectionActive(fd) })) }}
             className={`rounded px-2.5 py-1 text-xs font-medium ${section.is_active ? 'text-fg-muted hover:bg-skeleton' : 'text-accent-fg hover:bg-accent-dim'}`}
           >
             {section.is_active ? 'Disable' : 'Enable'}
@@ -427,7 +428,7 @@ function SectionCard({ section, isFirst, isLast }: {
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function MaterialsSettings({ sections }: { sections: Section[] }) {
-  const [addState, addAction, addPending] = useActionState(createSection, null)
+  const [addState, addAction, addPending] = useActionState(safeFormAction(createSection), null)
 
   return (
     <div className="space-y-4">

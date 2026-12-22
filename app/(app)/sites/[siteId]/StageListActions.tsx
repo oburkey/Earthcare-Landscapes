@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -34,7 +35,7 @@ export default function StageListActions({
 
   function handleComplete(stageId: string) {
     setActionError(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const fd = new FormData()
       fd.set('site_id', siteId)
       fd.set('stage_id', stageId)
@@ -45,12 +46,12 @@ export default function StageListActions({
         setConfirmId(null)
         router.refresh()
       }
-    })
+    }, setActionError))
   }
 
   function handleActivate(stageId: string) {
     setActionError(null)
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const fd = new FormData()
       fd.set('site_id', siteId)
       fd.set('stage_id', stageId)
@@ -60,7 +61,7 @@ export default function StageListActions({
       } else {
         router.refresh()
       }
-    })
+    }, setActionError))
   }
 
   if (activeStages.length === 0 && completedStages.length === 0) {

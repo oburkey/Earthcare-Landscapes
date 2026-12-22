@@ -1,5 +1,6 @@
 'use client'
 
+import { runSafely } from '@/lib/safeAction'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { previewBulkUpdateLots, bulkUpdateLots } from './actions'
@@ -81,23 +82,23 @@ export default function BulkUpdateLotsButton({ stageId, siteId, isAdmin }: Props
 
   function handlePreview() {
     if (mode === 'site_plans' || mode === 'contract_price') return
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const rows = await previewBulkUpdateLots(stageId, text, mode)
       setPreview(rows)
       setResult(null)
-    })
+    }))
   }
 
   function handleConfirm() {
     if (mode === 'site_plans' || mode === 'contract_price') return
-    startTransition(async () => {
+    startTransition(() => runSafely(async () => {
       const r = await bulkUpdateLots(stageId, siteId, text, mode)
       setResult(r)
       setPreview(null)
       if (r.updated > 0 || r.created > 0) {
         router.refresh()
       }
-    })
+    }))
   }
 
   if (!open) {

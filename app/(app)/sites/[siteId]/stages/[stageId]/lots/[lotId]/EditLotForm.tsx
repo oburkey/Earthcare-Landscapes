@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { updateLot, deleteLot } from './actions'
 import { STATUS_OPTIONS } from '@/lib/lotStatus'
@@ -38,8 +39,8 @@ export default function EditLotForm({
   defaultContractPrice,
 }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [state, action, pending] = useActionState<UpdateState, FormData>(updateLot, null)
-  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(deleteLot, null)
+  const [state, action, pending] = useActionState<UpdateState, FormData>(safeFormAction(updateLot), null)
+  const [deleteState, deleteAction, deletePending] = useActionState<ActionState, FormData>(safeFormAction(deleteLot), null)
 
   return (
     <div className="space-y-4">

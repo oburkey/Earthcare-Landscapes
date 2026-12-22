@@ -1,5 +1,6 @@
 'use client'
 
+import { safeFormAction } from '@/lib/safeAction'
 import { useActionState, useState } from 'react'
 import { updateChecklist } from './actions'
 import { CHECKLIST_SECTIONS, TOTAL_CHECKLIST_ITEMS, type ChecklistSectionId } from '@/lib/checklist'
@@ -47,7 +48,7 @@ function buildInitialState(savedItems: SavedItem[]): Record<string, ItemState> {
 export default function ChecklistSection({
   lotId, siteId, stageId, canManage, savedItems, extrasNotes,
 }: Props) {
-  const [state, action, pending] = useActionState<ActionState, FormData>(updateChecklist, null)
+  const [state, action, pending] = useActionState<ActionState, FormData>(safeFormAction(updateChecklist), null)
   const [items, setItems] = useState<Record<string, ItemState>>(() => buildInitialState(savedItems))
   const [open, setOpen] = useState<Record<ChecklistSectionId, boolean>>({
     pre_checks: false,
