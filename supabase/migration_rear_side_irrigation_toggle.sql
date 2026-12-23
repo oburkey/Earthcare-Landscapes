@@ -31,3 +31,6 @@ SELECT i.id, s.name AS section, i.name, i.unit, i.unit_price, i.is_rear_side_irr
 FROM quote_template_items i
 JOIN quote_template_sections s ON s.id = i.section_id
 WHERE i.is_rear_side_irrigation;
+
+-- Reload the PostgREST schema cache so the API sees the new columns.
+NOTIFY pgrst, 'reload schema';
