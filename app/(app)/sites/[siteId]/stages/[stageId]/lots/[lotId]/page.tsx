@@ -95,7 +95,8 @@ export default async function LotPage({ params }: Props) {
             id, name, order_index, admin_only, is_client_extra,
             quote_template_items (
               id, name, unit, unit_price,
-              is_auto_calculated, auto_calc_formula, plant_category, order_index, is_active
+              is_auto_calculated, auto_calc_formula, plant_category, order_index, is_active,
+              is_rear_side_irrigation
             )
           `)
           .eq('is_active', true)
@@ -108,9 +109,9 @@ export default async function LotPage({ params }: Props) {
       ? supabase
           .from('lot_quotes')
           .select(`
-            id, quote_type, status, notes, last_edited_at,
+            id, quote_type, status, notes, last_edited_at, include_rear_side_irrigation,
             profiles!last_edited_by (first_name, last_name),
-            lot_quote_items (template_item_id, quantity, unit_price_snapshot)
+            lot_quote_items (template_item_id, quantity, held_quantity, unit_price_snapshot)
           `)
           .eq('lot_id', lotId)
       : Promise.resolve({ data: null }),
@@ -267,12 +268,14 @@ export default async function LotPage({ params }: Props) {
               id: string; name: string; unit: string; unit_price?: number | null;
               is_auto_calculated: boolean; auto_calc_formula: string | null;
               plant_category: 'front' | 'rear' | null; order_index: number; is_active: boolean
+              is_rear_side_irrigation?: boolean
             }[] ?? [])]
               .filter((i) => i.is_active !== false)
               .sort((a, b) => a.order_index - b.order_index)
               .map((i) => ({
                 ...i,
                 unit_price:     i.unit_price ?? null,
+                is_rear_side_irrigation: i.is_rear_side_irrigation ?? false,
                 isClientExtra,
               })),
           }
@@ -322,9 +325,12 @@ export default async function LotPage({ params }: Props) {
       notes:  q.notes,
       lastEditedByName,
       lastEditedAt: q.last_edited_at as string | null,
+      includeRearSideIrrigation: (q.include_rear_side_irrigation as boolean | null) !== false,
       items:  (q.lot_quote_items ?? []).map((i) => ({
         template_item_id:    i.template_item_id as string,
-        quantity:            i.quantity as number | null,
+        // A held quantity (rear & side irrigation unticked) is shown greyed
+        // out on the sheet and restored when re-ticked.
+        quantity:            ((i.held_quantity as number | null) ?? i.quantity) as number | null,
         unit_price_snapshot: isAdmin ? (i.unit_price_snapshot as number | null) : null,
       })),
     }

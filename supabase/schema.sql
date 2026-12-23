@@ -3487,3 +3487,26 @@ NOTIFY pgrst, 'reload schema';
 -- CURRENT_DATE is UTC, so pre-starts before 8am Perth defaulted to yesterday.
 ALTER TABLE pre_starts
   ALTER COLUMN date SET DEFAULT (now() AT TIME ZONE 'Australia/Perth')::date;
+
+
+-- ── Rear & side irrigation tick box (from migration_rear_side_irrigation_toggle.sql)
+-- include_rear_side_irrigation: per lot per quant sheet, default true.
+-- is_rear_side_irrigation: marks the template item(s) the tick box controls
+--   ("Rear & Side Irrigation" in "Rear & Side Lot").
+-- held_quantity: while unticked, the marked item is saved at quantity 0 and its
+--   real quantity is kept here; NULL when ticked.
+ALTER TABLE lot_quotes
+  ADD COLUMN IF NOT EXISTS include_rear_side_irrigation boolean NOT NULL DEFAULT true;
+
+ALTER TABLE quote_template_items
+  ADD COLUMN IF NOT EXISTS is_rear_side_irrigation boolean NOT NULL DEFAULT false;
+
+ALTER TABLE lot_quote_items
+  ADD COLUMN IF NOT EXISTS held_quantity numeric(10,3);
+
+UPDATE quote_template_items i
+SET is_rear_side_irrigation = true
+FROM quote_template_sections s
+WHERE s.id = i.section_id
+  AND s.name = 'Rear & Side Lot'
+  AND i.name = 'Rear & Side Irrigation';

@@ -1,11 +1,11 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAuth } from '@/lib/auth'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { getActiveMaterialTypes, computeQuantSheetStockChanges, applyStockDelta } from '@/app/(app)/materials/stock-deduction'
 import { flagLotForReview } from '@/lib/lotReview'
-import type { ActionState } from '@/types/actions'
 
 export type QuoteItemPayload = {
   template_item_id: string
@@ -27,15 +27,98 @@ export type SaveQuotePayload = {
   status: 'draft' | 'submitted'
   notes: string
   items: QuoteItemPayload[]
+  // "Include rear & side irrigation" tick box. Omitted = ticked (true).
+  includeRearSideIrrigation?: boolean
 }
 
-export async function saveLotQuote(payload: SaveQuotePayload): Promise<ActionState> {
+// { note } = saved, with something worth telling the user (e.g. the Final
+// wasn't updated to match the Estimate because it's approved).
+export type SaveLotQuoteResult = { error: string } | { note: string } | null
+
+// Stock deduction ignores the rear & side irrigation tick box: it works from
+// the real quantity, including one held while the box is unticked.
+function withHeldQuantity(row: { item_name: string; quantity: number | null; held_quantity?: number | null }) {
+  return { item_name: row.item_name, quantity: row.held_quantity ?? row.quantity }
+}
+
+type Supabase = Awaited<ReturnType<typeof createClient>>
+
+// The Estimate's rear & side irrigation tick box was changed: apply the same
+// setting to the lot's Final, exactly as if it had been toggled there — zero
+// the line and hold its quantity, or restore it. Never touches a Final that
+// is approved or invoiced; returns a note to show on the Estimate instead.
+async function syncFinalRearIrrigation(
+  supabase: Supabase,
+  lotId: string,
+  include: boolean,
+  rearIrrigationIds: Set<string>,
+  profileId: string,
+): Promise<{ note?: string; error?: string }> {
+  const { data: final, error: finalError } = await supabase
+    .from('lot_quotes')
+    .select('id, status, include_rear_side_irrigation')
+    .eq('lot_id', lotId)
+    .eq('quote_type', 'final')
+    .maybeSingle()
+  if (finalError) return { error: finalError.message }
+  if (!final || final.include_rear_side_irrigation === include) return {}
+
+  const { data: lot } = await supabase
+    .from('lots')
+    .select('approved_for_invoicing, invoiced')
+    .eq('id', lotId)
+    .maybeSingle()
+  if (lot?.invoiced) return { note: "Final is invoiced, so it wasn't changed." }
+  if (lot?.approved_for_invoicing || final.status === 'approved') return { note: "Final is approved, so it wasn't changed." }
+
+  if (rearIrrigationIds.size > 0) {
+    const { data: rows, error: rowsError } = await supabase
+      .from('lot_quote_items')
+      .select('id, quantity, held_quantity')
+      .eq('quote_id', final.id)
+      .in('template_item_id', [...rearIrrigationIds])
+    if (rowsError) return { error: rowsError.message }
+
+    for (const row of rows ?? []) {
+      const update = !include && row.held_quantity == null
+        ? { quantity: 0, held_quantity: row.quantity }
+        : include && row.held_quantity != null
+          ? { quantity: row.held_quantity, held_quantity: null }
+          : null
+      if (!update) continue
+      const { data, error } = await supabase
+        .from('lot_quote_items')
+        .update(update)
+        .eq('id', row.id)
+        .select('id')
+      if (error) return { error: `Estimate saved, but the Final wasn't updated: ${error.message}` }
+      if (!data || data.length === 0) return { error: "Estimate saved, but the Final couldn't be updated (no permission or row missing)." }
+    }
+  }
+
+  const now = new Date().toISOString()
+  const { data: updated, error: updateError } = await supabase
+    .from('lot_quotes')
+    .update({ include_rear_side_irrigation: include, last_edited_by: profileId, last_edited_at: now })
+    .eq('id', final.id)
+    .select('id')
+  if (updateError) return { error: `Estimate saved, but the Final wasn't updated: ${updateError.message}` }
+  if (!updated || updated.length === 0) return { error: "Estimate saved, but the Final couldn't be updated (no permission or row missing)." }
+
+  // A changed Final goes back for review, as any Final save does.
+  const { error: flagError } = await flagLotForReview(supabase, lotId, profileId)
+  if (flagError) return { error: flagError }
+  return {}
+}
+
+export async function saveLotQuote(payload: SaveQuotePayload): Promise<SaveLotQuoteResult> {
   const profile = await requireAuth()
   if (profile.role === 'worker' || profile.role === 'client') {
     return { error: 'You do not have permission to save quantity takeoffs.' }
   }
 
   const { lotId, siteId, stageId, quoteType, status, notes, items } = payload
+  let includeRearSideIrrigation = payload.includeRearSideIrrigation !== false
 
   if (quoteType !== 'estimate' && quoteType !== 'final') {
     return { error: 'Unknown quant sheet type.' }
@@ -55,10 +138,24 @@ export async function saveLotQuote(payload: SaveQuotePayload): Promise<ActionSta
   // Find existing quote for this lot + type
   const { data: existing } = await supabase
     .from('lot_quotes')
-    .select('id')
+    .select('id, include_rear_side_irrigation')
     .eq('lot_id', lotId)
     .eq('quote_type', quoteType)
     .maybeSingle()
+
+  // A new Final takes the Estimate's rear & side irrigation setting. The
+  // Estimate is RLS-hidden from non-admins (who create most Finals), so this
+  // one flag is read with the admin client. After creation the Final's tick
+  // box is its own.
+  if (!existing && quoteType === 'final' && includeRearSideIrrigation) {
+    const { data: estimateFlag } = await createAdminClient()
+      .from('lot_quotes')
+      .select('include_rear_side_irrigation')
+      .eq('lot_id', lotId)
+      .eq('quote_type', 'estimate')
+      .maybeSingle()
+    if (estimateFlag?.include_rear_side_irrigation === false) includeRearSideIrrigation = false
+  }
 
   let quoteId: string
 
@@ -70,6 +167,7 @@ export async function saveLotQuote(payload: SaveQuotePayload): Promise<ActionSta
       .update({
         status,
         notes: notes || null,
+        include_rear_side_irrigation: includeRearSideIrrigation,
         quoted_by: profile.id,
         quoted_at: now,
         last_edited_by: profile.id,
@@ -87,6 +185,7 @@ export async function saveLotQuote(payload: SaveQuotePayload): Promise<ActionSta
         is_estimated: isEstimated,
         status,
         notes: notes || null,
+        include_rear_side_irrigation: includeRearSideIrrigation,
         quoted_by: profile.id,
         quoted_at: now,
         last_edited_by: profile.id,
@@ -105,9 +204,9 @@ export async function saveLotQuote(payload: SaveQuotePayload): Promise<ActionSta
   if (quoteType === 'final') {
     const { data } = await supabase
       .from('lot_quote_items')
-      .select('item_name, quantity')
+      .select('item_name, quantity, held_quantity')
       .eq('quote_id', quoteId)
-    oldItemsSnapshot = data ?? []
+    oldItemsSnapshot = (data ?? []).map(withHeldQuantity)
   }
 
   // admin_only sections (e.g. Preliminaries) are hidden from the quant sheet
@@ -118,7 +217,7 @@ export async function saveLotQuote(payload: SaveQuotePayload): Promise<ActionSta
   const submittedTemplateItemIds = new Set(items.map((i) => i.template_item_id))
   const { data: existingItems } = await supabase
     .from('lot_quote_items')
-    .select('template_item_id, item_name, unit, quantity, unit_price_snapshot, quote_template_items(quote_template_sections(admin_only))')
+    .select('template_item_id, item_name, unit, quantity, held_quantity, unit_price_snapshot, quote_template_items(quote_template_sections(admin_only))')
     .eq('quote_id', quoteId)
   const preservedAdminOnlyItems = (existingItems ?? [])
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -132,8 +231,17 @@ export async function saveLotQuote(payload: SaveQuotePayload): Promise<ActionSta
       item_name:           row.item_name,
       unit:                row.unit,
       quantity:            row.quantity,
+      held_quantity:       row.held_quantity ?? null,
       unit_price_snapshot: row.unit_price_snapshot,
     }))
+
+  // Template items the "Include rear & side irrigation" tick box controls.
+  const { data: rearIrrigationRows, error: rearIrrigationError } = await supabase
+    .from('quote_template_items')
+    .select('id')
+    .eq('is_rear_side_irrigation', true)
+  if (rearIrrigationError) return { error: rearIrrigationError.message }
+  const rearIrrigationIds = new Set((rearIrrigationRows ?? []).map((r) => r.id as string))
 
   // Replace all items (delete then insert)
   const { error: deleteError } = await supabase
@@ -142,17 +250,26 @@ export async function saveLotQuote(payload: SaveQuotePayload): Promise<ActionSta
     .eq('quote_id', quoteId)
   if (deleteError) return { error: deleteError.message }
 
-  const toInsert = items
+  // Unticked: the rear & side irrigation item is saved at quantity 0, so
+  // every total (invoices, claim sheets, analytics, exports, quantIssues…)
+  // counts it as $0, and its real quantity is held so re-ticking restores it.
+  const submittedRows = items
     .filter((i) => i.quantity !== null)
+    .map((i) => {
+      const held = !includeRearSideIrrigation && rearIrrigationIds.has(i.template_item_id)
+      return {
+        template_item_id:    i.template_item_id,
+        item_name:           i.item_name,
+        unit:                i.unit,
+        quantity:            held ? 0 : i.quantity,
+        held_quantity:       held ? i.quantity : null,
+        unit_price_snapshot: i.unit_price_snapshot,
+      }
+    })
+
+  const toInsert = submittedRows
     .concat(preservedAdminOnlyItems)
-    .map((i) => ({
-      quote_id:           quoteId,
-      template_item_id:   i.template_item_id,
-      item_name:          i.item_name,
-      unit:               i.unit,
-      quantity:           i.quantity,
-      unit_price_snapshot: i.unit_price_snapshot,
-    }))
+    .map((i) => ({ quote_id: quoteId, ...i }))
 
   if (toInsert.length > 0) {
     const { error: insertError } = await supabase
@@ -316,6 +433,21 @@ export async function saveLotQuote(payload: SaveQuotePayload): Promise<ActionSta
     }
   }
 
+  // Estimate's rear & side irrigation tick box changed in this save — apply
+  // it to the Final too. Only on a change, so the Final's own setting (if
+  // someone changed it separately) survives ordinary Estimate edits.
+  let note: string | undefined
+  let syncError: string | undefined
+  if (quoteType === 'estimate') {
+    const previous = existing ? existing.include_rear_side_irrigation !== false : true
+    if (previous !== includeRearSideIrrigation) {
+      const sync = await syncFinalRearIrrigation(supabase, lotId, includeRearSideIrrigation, rearIrrigationIds, profile.id)
+      // The Estimate itself is saved — report after revalidating below.
+      syncError = sync.error
+      note = sync.note
+    }
+  }
+
   // Saving a final quant sheet flags the lot for admin review — unless the lot
   // is already approved for invoicing, where re-flagging would leave both
   // Pending review and Approved ticked. One statement, so it can't race an
@@ -334,9 +466,9 @@ export async function saveLotQuote(payload: SaveQuotePayload): Promise<ActionSta
       const materialTypes = await getActiveMaterialTypes(supabase)
       const { data: newItems } = await supabase
         .from('lot_quote_items')
-        .select('item_name, quantity')
+        .select('item_name, quantity, held_quantity')
         .eq('quote_id', quoteId)
-      const stockChanges = computeQuantSheetStockChanges(materialTypes, oldItemsSnapshot, newItems ?? [])
+      const stockChanges = computeQuantSheetStockChanges(materialTypes, oldItemsSnapshot, (newItems ?? []).map(withHeldQuantity))
 
       if (stockChanges.size > 0) {
         const { data: lotRow } = await supabase
@@ -363,5 +495,6 @@ export async function saveLotQuote(payload: SaveQuotePayload): Promise<ActionSta
   revalidatePath(`/sites/${siteId}/stages/${stageId}`)
   revalidatePath('/materials')
   revalidateTag('stages')
-  return null
+  if (syncError) return { error: syncError }
+  return note ? { note } : null
 }

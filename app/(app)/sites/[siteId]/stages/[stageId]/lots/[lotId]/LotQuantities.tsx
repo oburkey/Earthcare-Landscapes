@@ -14,14 +14,14 @@ import {
 // still waking up after the app was in the background, signed out, newer
 // deployment) comes back as { ok: false } so it can't reach the error screen.
 type SaveOutcome =
-  | { ok: true }
+  | { ok: true; note?: string }
   | { ok: false; message: string; retry: boolean }
 
 async function trySave(payload: SaveQuotePayload): Promise<SaveOutcome> {
   try {
     const result = await saveLotQuote(payload)
-    if (result?.error) return { ok: false, message: result.error, retry: false }
-    return { ok: true }
+    if (result && 'error' in result) return { ok: false, message: result.error, retry: false }
+    return { ok: true, note: result && 'note' in result ? result.note : undefined }
   } catch (e) {
     if (isStaleDeployError(e)) {
       announceAppUpdated()
@@ -53,6 +53,8 @@ type TemplateItem = {
   plant_category: 'front' | 'rear' | null
   order_index: number
   isClientExtra?: boolean
+  // Controlled by the "Include rear & side irrigation" tick box.
+  is_rear_side_irrigation?: boolean
 }
 
 type TemplateSection = {
@@ -69,6 +71,8 @@ type QuoteData = {
   notes: string | null
   lastEditedByName: string | null
   lastEditedAt: string | null
+  // "Include rear & side irrigation" tick box; missing = ticked.
+  includeRearSideIrrigation?: boolean
   items: { template_item_id: string; quantity: number | null; unit_price_snapshot: number | null }[]
 } | null
 
@@ -201,6 +205,15 @@ export default function LotQuantities({
   function quoteForType(type: QuoteType): QuoteData {
     return type === 'estimate' ? estimatedQuote : finalQuote
   }
+  // Rear & side irrigation tick box for a tab. A Final that hasn't been
+  // created yet starts with the Estimate's setting (the server applies the
+  // same rule when it creates the Final).
+  function rearIrrSettingFor(type: QuoteType): boolean {
+    const quote = quoteForType(type)
+    if (quote) return quote.includeRearSideIrrigation !== false
+    if (type === 'final' && estimatedQuote) return estimatedQuote.includeRearSideIrrigation !== false
+    return true
+  }
   const activeQuote = quoteForType(quoteType)
   // The quote matching the initial active mode above — used to seed initial
   // state below (must match the useState initializer, or the default mode
@@ -230,6 +243,9 @@ export default function LotQuantities({
     () => initVariantSel(initialQuote, variantGroups)
   )
   const [notes, setNotes]           = useState(initialQuote?.notes ?? '')
+  const [includeRearIrr, setIncludeRearIrr] = useState(() => rearIrrSettingFor(hasFinalData ? 'final' : (isAdmin ? 'estimate' : 'final')))
+  // Shown on the Estimate when its tick box couldn't be applied to the Final.
+  const [notice, setNotice] = useState<string | null>(null)
   const [error, setError]           = useState<string | null>(null)
   const [saved, setSaved]           = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -248,10 +264,10 @@ export default function LotQuantities({
   const editSeqRef       = useRef(0)
   const savingRef        = useRef(false)
   const retryAttemptRef  = useRef(0)
-  const latestRef        = useRef({ values, variantSel, notes, quoteType })
+  const latestRef        = useRef({ values, variantSel, notes, quoteType, includeRearIrr })
 
   useEffect(() => {
-    latestRef.current = { values, variantSel, notes, quoteType }
+    latestRef.current = { values, variantSel, notes, quoteType, includeRearIrr }
   })
 
   useEffect(() => {
@@ -279,15 +295,15 @@ export default function LotQuantities({
   // Runs after mount only (localStorage isn't available during SSR).
   useEffect(() => {
     if (!canManage) return
-    offerDraft(quoteType, { values, variantSel, notes })
+    offerDraft(quoteType, { values, variantSel, notes, includeRearSideIrrigation: includeRearIrr })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, against the initial server state
   }, [])
 
   // Keep the draft up to date on every edit.
   useEffect(() => {
     if (!dirtyRef.current || pendingDraft) return
-    writeQuantDraft(lotId, quoteType, { values, variantSel, notes })
-  }, [values, variantSel, notes, quoteType, lotId, pendingDraft])
+    writeQuantDraft(lotId, quoteType, { values, variantSel, notes, includeRearSideIrrigation: includeRearIrr })
+  }, [values, variantSel, notes, includeRearIrr, quoteType, lotId, pendingDraft])
 
   // Back from the background / signal back: save anything still unsaved,
   // after a short pause so iOS has the network up again.
@@ -315,6 +331,7 @@ export default function LotQuantities({
     setValues(form.values)
     setVariantSel(form.variantSel)
     setNotes(form.notes)
+    setIncludeRearIrr(form.includeRearSideIrrigation !== false)
     setSaved(false)
     setError(null)
     scheduleAutoSave()
@@ -392,11 +409,14 @@ export default function LotQuantities({
       values: initValues(quote),
       variantSel: initVariantSel(quote, variantGroups),
       notes: quote?.notes ?? '',
+      includeRearSideIrrigation: rearIrrSettingFor(type),
     }
     setValues(nextForm.values)
     setVariantSel(nextForm.variantSel)
     setNotes(nextForm.notes)
+    setIncludeRearIrr(nextForm.includeRearSideIrrigation)
     setError(null)
+    setNotice(null)
     setSaved(false)
     if (canManage) offerDraft(type, nextForm)
   }
@@ -429,6 +449,12 @@ export default function LotQuantities({
     })
   }
 
+  function toggleRearIrrigation() {
+    setSaved(false)
+    scheduleAutoSave()
+    setIncludeRearIrr((v) => !v)
+  }
+
   function selectVariant(groupName: string, itemId: string) {
     setSaved(false)
     scheduleAutoSave()
@@ -452,6 +478,13 @@ export default function LotQuantities({
     }
     const v = vals[item.id]
     return v !== undefined && v !== '' ? parseFloat(v) : null
+  }
+
+  // Quantity as it counts towards totals: rear & side irrigation counts as 0
+  // while its tick box is unticked (the real quantity is still saved, held).
+  function countedQty(item: TemplateItem): number | null {
+    if (item.is_rear_side_irrigation && !includeRearIrr) return 0
+    return getItemQty(item)
   }
 
   function buildItemsPayload(
@@ -494,7 +527,7 @@ export default function LotQuantities({
       autoSaveHideRef.current = null
     }
     setAutoSaveStatus('saving')
-    const { values: v, variantSel: vs, notes: n, quoteType: qt } = latestRef.current
+    const { values: v, variantSel: vs, notes: n, quoteType: qt, includeRearIrr: rearIrr } = latestRef.current
     const seq = editSeqRef.current
     savingRef.current = true
     const outcome = await trySave({
@@ -503,6 +536,7 @@ export default function LotQuantities({
       status: 'submitted',
       notes: n,
       items: buildItemsPayload(v, vs),
+      includeRearSideIrrigation: rearIrr,
     })
     savingRef.current = false
     // Saved, with no edits since: the draft for that tab is no longer needed.
@@ -514,6 +548,7 @@ export default function LotQuantities({
       retryAttemptRef.current = 0
       if (editSeqRef.current === seq) dirtyRef.current = false
       setError(null)
+      if (outcome.note) setNotice(outcome.note)
       setAutoSaveStatus('saved')
       autoSaveHideRef.current = setTimeout(() => setAutoSaveStatus('idle'), 2000)
     } else if (outcome.retry) {
@@ -560,11 +595,13 @@ export default function LotQuantities({
         status: 'submitted',
         notes,
         items,
+        includeRearSideIrrigation: includeRearIrr,
       })
       savingRef.current = false
       if (outcome.ok) {
         retryAttemptRef.current = 0
         setSaved(true)
+        if (outcome.note) setNotice(outcome.note)
         if (editSeqRef.current === seq) {
           dirtyRef.current = false
           clearQuantDraft(lotId, qt)
@@ -603,6 +640,7 @@ export default function LotQuantities({
 
     const copiedValues     = initValues(sourceQuote)
     const copiedVariantSel = initVariantSel(sourceQuote, variantGroups)
+    const copiedRearIrr    = sourceQuote?.includeRearSideIrrigation !== false
     const items = buildItemsPayload(copiedValues, copiedVariantSel)
 
     startTransition(async () => {
@@ -612,6 +650,7 @@ export default function LotQuantities({
         status: 'submitted',
         notes,
         items,
+        includeRearSideIrrigation: copiedRearIrr,
       })
       savingRef.current = false
       if (!outcome.ok) {
@@ -620,12 +659,37 @@ export default function LotQuantities({
       } else {
         setValues(copiedValues)
         setVariantSel(copiedVariantSel)
+        setIncludeRearIrr(copiedRearIrr)
         setSaved(true)
         dirtyRef.current = false
         clearQuantDraft(lotId, quoteType)
         setPendingDraft(null)
       }
     })
+  }
+
+  // The first rear & side irrigation item gets the tick box just above it;
+  // while unticked, those items show greyed out (and count as 0 in totals).
+  const firstRearIrrId = allItems.find((i) => i.is_rear_side_irrigation)?.id ?? null
+  function withRearIrrigation(item: TemplateItem, row: React.ReactNode): React.ReactNode {
+    if (!item.is_rear_side_irrigation || row == null) return row
+    return (
+      <Fragment key={item.id}>
+        {item.id === firstRearIrrId && (
+          <label className={`flex items-center gap-2.5 px-4 py-2.5 border-b border-border-subtle bg-surface-raised text-sm font-medium text-fg-secondary ${disabled ? 'cursor-default' : 'cursor-pointer'}`}>
+            <input
+              type="checkbox"
+              checked={includeRearIrr}
+              onChange={toggleRearIrrigation}
+              disabled={disabled}
+              className="h-4 w-4 accent-green-700"
+            />
+            Include rear &amp; side irrigation
+          </label>
+        )}
+        <div className={includeRearIrr ? '' : 'opacity-50'} aria-disabled={!includeRearIrr}>{row}</div>
+      </Fragment>
+    )
   }
 
   const isApproved = activeQuote?.status === 'approved'
@@ -737,7 +801,7 @@ export default function LotQuantities({
         for (const item of allItems) {
           if (item.isClientExtra) continue
           if (item.unit_price == null) continue
-          const qty = getItemQty(item)
+          const qty = countedQty(item)
           if (qty == null || isNaN(qty)) continue
           providenceWorksTotal += qty * item.unit_price
         }
@@ -746,7 +810,7 @@ export default function LotQuantities({
         let sectionSubtotal = 0
         for (const item of section.items) {
           if (item.unit_price == null) continue
-          const qty = getItemQty(item)
+          const qty = countedQty(item)
           if (qty == null || isNaN(qty)) continue
           sectionSubtotal += qty * item.unit_price
         }
@@ -767,7 +831,7 @@ export default function LotQuantities({
           </div>
 
           {/* Items */}
-          {section.items.map((item) => {
+          {section.items.map((item) => withRearIrrigation(item, (() => {
             // Skip secondary variant items (rendered as part of the primary)
             if (secondaryIds.has(item.id)) return null
 
@@ -850,12 +914,15 @@ export default function LotQuantities({
 
             // ── ITEM (always included, no input) ────────────────────────────
             if (item.unit === 'ITEM') {
-              const lineTotal = isAdmin && item.unit_price != null ? item.unit_price : null
+              const excluded  = !!item.is_rear_side_irrigation && !includeRearIrr
+              const lineTotal = isAdmin && item.unit_price != null ? (excluded ? 0 : item.unit_price) : null
               return (
                 <div key={item.id} className={`grid gap-3 px-4 py-3 border-b border-border-subtle items-center ${colClass}`}>
-                  <span className="text-sm text-fg-secondary">{item.name}</span>
+                  <span className={`text-sm ${excluded ? 'text-fg-muted line-through' : 'text-fg-secondary'}`}>{item.name}</span>
                   <div className="flex justify-end">
-                    <span className="text-xs font-medium text-green-600">✓ Included</span>
+                    {excluded
+                      ? <span className="text-xs font-medium text-fg-muted">Not included</span>
+                      : <span className="text-xs font-medium text-green-600">✓ Included</span>}
                   </div>
                   {isAdmin && (
                     <>
@@ -958,7 +1025,7 @@ export default function LotQuantities({
                 )}
               </div>
             )
-          })}
+          })()))}
 
           {/* Section subtotal — admin only, matching the $ column visibility rule */}
           {isAdmin && sectionSubtotal > 0 && (
@@ -990,7 +1057,7 @@ export default function LotQuantities({
         for (const item of allItems) {
           if (!showClientExtras && item.isClientExtra) continue
           if (item.unit_price == null) continue
-          const qty = getItemQty(item)
+          const qty = countedQty(item)
           if (qty == null || isNaN(qty)) continue
           grandTotal += qty * item.unit_price
         }
@@ -1021,6 +1088,12 @@ export default function LotQuantities({
       )}
       {saved && (
         <p className="rounded-lg bg-accent-dim px-3 py-2 text-sm text-accent-fg">Saved successfully.</p>
+      )}
+      {notice && (
+        <p className="flex items-start justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" className="shrink-0">✕</button>
+        </p>
       )}
 
       {/* Recalculate plants button — estimate mode only */}

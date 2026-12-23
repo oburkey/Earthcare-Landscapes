@@ -12,6 +12,8 @@ export type QuantFormState = {
   values: Record<string, string>
   variantSel: Record<string, string>
   notes: string
+  // "Include rear & side irrigation"; missing (older drafts) = ticked.
+  includeRearSideIrrigation?: boolean
 }
 
 export type QuantDraft = {
@@ -28,7 +30,12 @@ function draftKey(lotId: string, quoteType: QuoteType): string {
 export function fingerprintQuant(form: QuantFormState): string {
   const clean = (o: Record<string, string>) =>
     Object.keys(o).filter((k) => o[k] !== '' && o[k] != null).sort().map((k) => [k, o[k]])
-  return JSON.stringify({ v: clean(form.values), s: clean(form.variantSel), n: form.notes.trim() })
+  return JSON.stringify({
+    v: clean(form.values),
+    s: clean(form.variantSel),
+    n: form.notes.trim(),
+    r: form.includeRearSideIrrigation !== false,
+  })
 }
 
 export function writeQuantDraft(lotId: string, quoteType: QuoteType, form: QuantFormState): void {
